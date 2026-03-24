@@ -3,5 +3,7 @@
     "--query-driver=/**/*riscv64*",
     "--header-insertion=never",
     "--compile-commands-dir=${workspaceFolder}"
-  ]
+  ],
+  "editor.fontSize": 15,
+  "terminal.integrated.fontSize": 16
 }

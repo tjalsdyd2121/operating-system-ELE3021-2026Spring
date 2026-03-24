@@ -662,6 +662,7 @@ either_copyin(void *dst, int user_src, uint64 src, uint64 len)
 // Print a process listing to console.  For debugging.
 // Runs when user types ^P on console.
 // No lock to avoid wedging a stuck machine further.
+
 void
 procdump(void)
 {
@@ -687,4 +688,42 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+}
+
+int
+ps(int pid)
+{
+  if(pid==0){
+    // if the pid is zero, it is same operation with procdump()
+    procdump();
+    return 0;
+  }
+  static char *states[] = {
+  [UNUSED]    "unused",
+  [USED]      "used",
+  [SLEEPING]  "sleep ",
+  [RUNNABLE]  "runble",
+  [RUNNING]   "run   ",
+  [ZOMBIE]    "zombie"
+  };
+  struct proc *p;
+  char *state;
+  printf("\n");
+  for(p = proc; p < &proc[NPROC]; p++){
+    // 존재하고 있는 모든 process 순회.
+    if(p->state == UNUSED){
+      continue;
+      // active 하지 않은 process는 출력 X.
+    }
+    if(p->pid == pid){
+      // 찾고있던 process 라면, 정보 출력
+      state = states[p->state];
+      printf("%d %s %s", p->pid, state, p->name);
+      printf("\n");
+      return 0;
+    }
+  }
+  // 존재하는 모든 processes 돌았는데도 return으로 빠져나가지 못함.
+  // -> 해당 process 존재하지 않음 -> return 1.
+  return 1;
 }
