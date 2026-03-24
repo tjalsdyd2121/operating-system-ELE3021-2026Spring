@@ -693,11 +693,6 @@ procdump(void)
 int
 ps(int pid)
 {
-  if(pid==0){
-    // if the pid is zero, it is same operation with procdump()
-    procdump();
-    return 0;
-  }
   static char *states[] = {
   [UNUSED]    "unused",
   [USED]      "used",
@@ -708,19 +703,26 @@ ps(int pid)
   };
   struct proc *p;
   char *state;
-  printf("\n");
   for(p = proc; p < &proc[NPROC]; p++){
-    // 존재하고 있는 모든 process 순회.
+    // 존재할 수 있는 모든 process 순회.
     if(p->state == UNUSED){
       continue;
       // active 하지 않은 process는 출력 X.
     }
+    if(p->state >= 0 && p->state < NELEM(states) && states[p->state])
+      state = states[p->state];
+    else
+      state = "???";
     if(p->pid == pid){
       // 찾고있던 process 라면, 정보 출력
       state = states[p->state];
       printf("%d %s %s", p->pid, state, p->name);
       printf("\n");
       return 0;
+    }
+    if(pid == 0){
+      printf("%d %s %s", p->pid, state, p->name);
+      printf("\n");
     }
   }
   // 존재하는 모든 processes 돌았는데도 return으로 빠져나가지 못함.

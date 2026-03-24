@@ -10,8 +10,11 @@
 
 
 uint64
-sys_ps(int pid)
+sys_ps(void)
 {
+  int n;
+  argint(0,&n);
+  ps(n);
   return 0;
 }
 
