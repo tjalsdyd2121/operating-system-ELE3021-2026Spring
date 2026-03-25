@@ -10,7 +10,7 @@
 
 
 uint64
-sys_ps(void)
+sys__ps(void)
 {
   int n;
   argint(0,&n);
