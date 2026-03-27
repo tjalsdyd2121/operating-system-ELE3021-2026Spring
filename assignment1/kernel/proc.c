@@ -723,6 +723,8 @@ ps(int pid)
     }
   }
   // 존재하는 모든 processes 돌았는데도 return으로 빠져나가지 못함.
-  // -> 해당 process 존재하지 않음 -> return 1.
-  return 1;
+  // -> pid가 0이거나 찾는 process가 없는 상황.
+  // -> pid가 0이 아니면 return 1.
+  if (pid == 0) return 0;
+  else return 1;
 }
