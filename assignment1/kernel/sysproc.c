@@ -12,8 +12,7 @@ sys_ps(void)
 {
   int n;
   argint(0,&n);
-  ps(n);
-  return 0;
+  return ps(n);
 }
 
 uint64
