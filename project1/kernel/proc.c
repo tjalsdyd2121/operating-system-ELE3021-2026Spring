@@ -223,7 +223,7 @@ userinit(void)
 
   p = allocproc();
   initproc = p;
-
+  printf("here is the first proc : %d \n", initproc->pid);
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
