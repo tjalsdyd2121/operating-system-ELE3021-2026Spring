@@ -106,6 +106,6 @@ struct proc {
   uint64 vir_runtime;          // virtual runtime
   uint64 runtime;              // runtime as ms.
   // From lab05, 1 tick indicates 100 ms.
-  uint64 nice;                  // nice value; -3 to 2. 
+  uint64 nice;                 // nice value; -3 to 2. 
   char name[16];               // Process name (debugging)
 };

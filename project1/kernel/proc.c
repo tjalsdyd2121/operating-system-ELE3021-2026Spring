@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "rbtree.h"
 
 struct cpu cpus[NCPU];
 
@@ -14,6 +15,9 @@ struct proc *initproc;
 
 int nextpid = 1;
 struct spinlock pid_lock;
+
+struct rb_tree runnable_proc;
+struct rb_node root;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
@@ -223,11 +227,13 @@ userinit(void)
 
   p = allocproc();
   initproc = p;
-  
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
-
+  root.data = initproc;
+  root.key = 0;
+  // the first process has 0 vir runtime
+  runnable_proc.root = &root;
   release(&p->lock);
 }
 
@@ -300,6 +306,15 @@ kfork(void)
 
   acquire(&np->lock);
   np->state = RUNNABLE;
+  // inherit parent's...
+  np->nice = p->nice;
+  np->vir_runtime = p->vir_runtime;
+  np->runtime = p->runtime;
+  // 아니 근데 node struct를 계속 만드는게 맞나;;
+  struct rb_node node;
+  node.data = np;
+  node.key = np->vir_runtime;
+  rb_insert(&runnable_proc, &node);
   release(&np->lock);
 
   return pid;
@@ -580,6 +595,11 @@ wakeup(void *chan)
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
+        struct rb_node node;
+        node.key = rb_last(runnable_proc.root)->key;
+        // 일어난 애들은 제일 낮은 vir runtime 받기
+        node.data = p;
+        rb_insert(&runnable_proc, &node);
       }
       release(&p->lock);
     }
@@ -601,6 +621,11 @@ kkill(int pid)
       if(p->state == SLEEPING){
         // Wake process from sleep().
         p->state = RUNNABLE;
+        struct rb_node node;
+        node.key = rb_last(runnable_proc.root)->key;
+        // 일어난 애들은 제일 낮은 vir runtime 받기
+        node.data = p;
+        rb_insert(&runnable_proc, &node);
       }
       release(&p->lock);
       return 0;
