@@ -103,5 +103,8 @@ struct proc {
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
+  uint64 virrun; // in lab05, we know that tick is 100ms.
+  // so virrun as ms second.
+  int nice; // -3 to 2. 
   char name[16];               // Process name (debugging)
 };
