@@ -10,6 +10,7 @@
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
+struct rb_node proc_node[NPROC];
 
 struct proc *initproc;
 
@@ -58,7 +59,9 @@ procinit(void)
   for(p = proc; p < &proc[NPROC]; p++) {
       initlock(&p->lock, "proc");
       p->state = UNUSED;
+      p->node = 0; // as null pointer
       p->kstack = KSTACK((int) (p - proc));
+      proc_node[p - proc].key = 0;
   }
 }
 
@@ -128,6 +131,17 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  // 일단 아무 값이 채워 넣자..
+  p->nice = 0;
+  p->vir_runtime = 0;
+  p->runtime = 0;
+  // proc_node와 proc의 idx는 동일.
+  // -> freeproc 시 proc array 비워줄 때 동일하게 proc_node 비워짐.
+  p->node = &proc_node[p - proc];
+  proc_node[p - proc].data = p;
+  proc_node[p - proc].key = 0; 
+
+
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -173,6 +187,17 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
+  p->nice = -1;
+  p->runtime = -1;
+  p->vir_runtime = -1;
+  //proc_node[p - proc] = 
+  p->node->data = 0;
+  p->node->key = 0;
+  // p->node->left = 0;
+  // p->node->right = 0;
+  // p->node->parent = 0;
+  // p->node->color = 0;
+  p->node = 0;
 }
 
 // Create a user page table for a given process, with no user memory,
@@ -230,10 +255,10 @@ userinit(void)
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
-  root.data = initproc;
-  root.key = 0;
-  // the first process has 0 vir runtime
-  runnable_proc.root = &root;
+  proc_node[p - proc].data = initproc;
+  proc_node[p - proc].key = 0;
+  // // the first process has 0 vir runtime
+  runnable_proc.root = &proc_node[p - proc];
   release(&p->lock);
 }
 
@@ -309,12 +334,9 @@ kfork(void)
   // inherit parent's...
   np->nice = p->nice;
   np->vir_runtime = p->vir_runtime;
+  proc_node[p - proc].key = p->vir_runtime; 
   np->runtime = p->runtime;
-  // 아니 근데 node struct를 계속 만드는게 맞나;;
-  struct rb_node node;
-  node.data = np;
-  node.key = np->vir_runtime;
-  rb_insert(&runnable_proc, &node);
+  rb_insert(&runnable_proc, np->node);
   release(&np->lock);
 
   return pid;
@@ -441,7 +463,8 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
-
+  uint64 tick_prev;
+  
   c->proc = 0;
   for(;;){
     // The most recent process to run may have had interrupts
@@ -453,7 +476,7 @@ scheduler(void)
     intr_off();
 
     int found = 0;
-    for(p = proc; p < &proc[NPROC]; p++) {
+    while((p = rb_first(runnable_proc.root)->data) == 0) {
       acquire(&p->lock);
       if(p->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
@@ -461,10 +484,13 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
+        tick_prev = ticks;
         swtch(&c->context, &p->context);
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
+        p->runtime += tick_prev;
+        //p->node->data->
         c->proc = 0;
         found = 1;
       }
