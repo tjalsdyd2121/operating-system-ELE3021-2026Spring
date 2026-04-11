@@ -2790,6 +2790,203 @@ lazy_sbrk(char *s)
   return 0;
 }
 
+int count_work(int ticks_duration) {
+  int start = uptime();
+  int count = 0;
+    while (uptime() - start < ticks_duration) {
+      count++;
+    }
+  return count;
+}
+
+// Test 1: Same nice value → similar CPU share
+void test_equal_nice(void) {
+  int duration = 1000; // ticks
+  int pid1, pid2, pid3;
+  int p[3][2]; // pipes to send counter values back
+
+  printf("=== Test 1: Equal nice (all nice=0) ===\n");
+
+  pipe(p[0]);
+  pipe(p[1]);
+  pipe(p[2]);
+
+  pid1 = fork();
+  if (pid1 == 0) {
+  close(p[0][0]);
+  int cnt = count_work(duration);
+  write(p[0][1], (char *)&cnt, sizeof(cnt));
+  close(p[0][1]);
+  exit(0);
+  }
+
+  pid2 = fork();
+  if (pid2 == 0) {
+  close(p[1][0]);
+  int cnt = count_work(duration);
+  write(p[1][1], (char *)&cnt, sizeof(cnt));
+  close(p[1][1]);
+  exit(0);
+  }
+
+  pid3 = fork();
+  if (pid3 == 0) {
+  close(p[2][0]);
+  int cnt = count_work(duration);
+  write(p[2][1], (char *)&cnt, sizeof(cnt));
+  close(p[2][1]);
+  exit(0);
+  }
+
+  int c1, c2, c3;
+  close(p[0][1]);
+  close(p[1][1]);
+  close(p[2][1]);
+
+  int status;
+  wait(&status);
+  wait(&status);
+  wait(&status);
+
+  read(p[0][0], (char *)&c1, sizeof(c1));
+  read(p[1][0], (char *)&c2, sizeof(c2));
+  read(p[2][0], (char *)&c3, sizeof(c3));
+
+  close(p[0][0]);
+  close(p[1][0]);
+  close(p[2][0]);
+
+  printf(" Process 1 (nice=0): count = %d\n", c1);
+  printf(" Process 2 (nice=0): count = %d\n", c2);
+  printf(" Process 3 (nice=0): count = %d\n", c3);
+
+  // Print ratios with 2 decimal places
+  if (c2 > 0) {
+  int r12 = c1 * 100 / c2;
+  printf(" Ratio P1/P2: %d.%d%d\n", r12 / 100, (r12 % 100) / 10, r12 % 10);
+  }
+  if (c3 > 0) {
+  int r13 = c1 * 100 / c3;
+  printf(" Ratio P1/P3: %d.%d%d\n", r13 / 100, (r13 % 100) / 10, r13 % 10);
+  }
+  printf(" Expected: ratios close to 1.00\n\n");
+}
+
+// Test 2: Different nice values → CPU share proportional to weight
+void test_different_nice(void) {
+  int duration = 1000; // ticks
+  int p_low[2], p_high[2];
+
+  printf("=== Test 2: Different nice (-3 vs 2) ===\n");
+  printf(" nice=-3 weight=1, nice=2 weight=32\n");
+  printf(" Expected ratio: nice=-3 gets ~32x more CPU\n");
+
+  pipe(p_low);
+  pipe(p_high);
+
+  int pid1 = fork();
+  if (pid1 == 0) {
+  close(p_low[0]);
+  set_nice(-3); // lowest nice = most CPU
+  int cnt = count_work(duration);
+  write(p_low[1], (char *)&cnt, sizeof(cnt));
+  close(p_low[1]);
+  exit(0);
+  }
+
+  int pid2 = fork();
+  if (pid2 == 0) {
+  close(p_high[0]);
+  set_nice(2); // highest nice = least CPU
+  int cnt = count_work(duration);
+  write(p_high[1], (char *)&cnt, sizeof(cnt));
+  close(p_high[1]);
+  exit(0);
+  }
+
+  int status;
+  wait(&status);
+  wait(&status);
+
+  int c_low, c_high;
+  close(p_low[1]);
+  close(p_high[1]);
+  read(p_low[0], (char *)&c_low, sizeof(c_low));
+  read(p_high[0], (char *)&c_high, sizeof(c_high));
+  close(p_low[0]);
+  close(p_high[0]);
+
+  printf(" nice=-3 count: %d\n", c_low);
+  printf(" nice= 2 count: %d\n", c_high);
+  if (c_high > 0) {
+  int ratio = c_low * 100 / c_high;
+  printf(" Ratio (nice=-3 / nice=2): %d.%d%d\n", ratio / 100, (ratio % 100) / 10, ratio % 10);
+  }
+  printf(" Expected: ~32.00\n\n");
+}
+
+// Test 3: Adjacent nice values → 2x ratio
+void test_adjacent_nice(void) {
+  int duration = 1000;
+  int p_a[2], p_b[2];
+
+  printf("=== Test 3: Adjacent nice (0 vs 1) ===\n");
+  printf(" nice=0 weight=8, nice=1 weight=16\n");
+  printf(" Expected: nice=0 gets ~2x more CPU than nice=1\n");
+
+  pipe(p_a);
+  pipe(p_b);
+
+  int pid1 = fork();
+  if (pid1 == 0) {
+  close(p_a[0]);
+  set_nice(0);
+  int cnt = count_work(duration);
+  write(p_a[1], (char *)&cnt, sizeof(cnt));
+  close(p_a[1]);
+  exit(0);
+  }
+
+  int pid2 = fork();
+  if (pid2 == 0) {
+  close(p_b[0]);
+  set_nice(1);
+  int cnt = count_work(duration);
+  write(p_b[1], (char *)&cnt, sizeof(cnt));
+  close(p_b[1]);
+  exit(0);
+  }
+
+  int status;
+  wait(&status);
+  wait(&status);
+
+  int c_a, c_b;
+  close(p_a[1]);
+  close(p_b[1]);
+  read(p_a[0], (char *)&c_a, sizeof(c_a));
+  read(p_b[0], (char *)&c_b, sizeof(c_b));
+  close(p_a[0]);
+  close(p_b[0]);
+
+  printf(" nice=0 count: %d\n", c_a);
+  printf(" nice=1 count: %d\n", c_b);
+  if (c_b > 0) {
+  int ratio = c_a * 100 / c_b;
+  printf(" Ratio (nice=0 / nice=1): %d.%d%d\n", ratio / 100, (ratio % 100) / 10, ratio % 10);
+  }
+  printf(" Expected: ~2.00\n\n");
+}
+
+int cfstest(char *s) {
+  printf("\n===== CFS Scheduler Test =====\n\n");
+  test_equal_nice();
+  test_different_nice();
+  test_adjacent_nice();
+  printf("===== CFS Test Complete =====\n");
+  return 0;
+}
+
 struct test {
   int (*f)(char *);
   char *s;
@@ -2858,6 +3055,8 @@ struct test {
   {lazy_unmap, "lazy_unmap"},
   {lazy_copy, "lazy_copy"},
   {lazy_sbrk, "lazy_sbrk"},
+  {cfstest, "cfstest"},
+
   { 0, 0},
 };
 

@@ -3,6 +3,7 @@
 #include "memlayout.h"
 #include "riscv.h"
 #include "spinlock.h"
+#include "rbtree.h"
 #include "proc.h"
 #include "defs.h"
 
@@ -11,6 +12,9 @@ struct cpu cpus[NCPU];
 struct proc proc[NPROC];
 
 struct proc *initproc;
+
+// as tree.
+struct rb_tree proctree;
 
 int nextpid = 1;
 struct spinlock pid_lock;
@@ -124,6 +128,11 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  // 일단 0으로 초기화.
+  // proc[NPROC]에 자리 찾을 때 쓰는 코드 -> 공간 할당만 하는 것,
+  // 나중에 알맞는 값 넣을 수 있음 [kfork 에서. 모든 프로세스는 fork로 태어나니까 여길 거침.]
+  p->virrun = 0;
+  p->nice = 0;
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -168,6 +177,10 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  // todo : node 값은 어쩌지...
+  p->nice = 0;
+  p->virrun = 0;
+
   p->state = UNUSED;
 }
 
@@ -227,7 +240,10 @@ userinit(void)
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
-
+  // as lab06; 최초의 프로세스니까 0으로 할당.
+  p->node.data = p;
+  p->node.key = 0;
+  rb_insert(&proctree, &p->node);
   release(&p->lock);
 }
 
@@ -264,6 +280,7 @@ kfork(void)
   struct proc *p = myproc();
 
   // Allocate process.
+  // 여기서 공간 할당... 아래서 알맞는 값 넣어주기.
   if((np = allocproc()) == 0){
     return -1;
   }
@@ -300,6 +317,13 @@ kfork(void)
 
   acquire(&np->lock);
   np->state = RUNNABLE;
+  // inherit nice and virrun.
+  np->nice = p->nice;
+  np->virrun = p-> virrun;
+  np->node.data = np;
+  // priority는 virrun이니, key.
+  np->node.key = np->virrun;
+  rb_insert(&proctree, &np->node);
   release(&np->lock);
 
   return pid;
@@ -426,6 +450,10 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+  struct rb_node *node;
+  // 시간 재야함. ticks 가 얼마나 흘렀는가
+  uint64 tick_prev;
+  uint64 tick;
 
   c->proc = 0;
   for(;;){
@@ -438,20 +466,70 @@ scheduler(void)
     intr_off();
 
     int found = 0;
-    for(p = proc; p < &proc[NPROC]; p++) {
+    while((node = rb_first(proctree.root)) != 0) {
+      // RUNNALBE 인지 아닌지 일단 모르지만, 최소값을 가지는 node 불러오기.
+      p = node->data;
       acquire(&p->lock);
       if(p->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
+        rb_delete(&proctree, node);
+        // 일단 제거하기.. 오버헤드가 있겠지만 일단 이렇게 구현
+        // 매 tick마다 (매 timer interrput마다) 일단 끌어내리고 다시 올리고...
+        // 최적화 여지 있긴함
         p->state = RUNNING;
+        tick_prev = ticks;
+        // 시간 재기 시작해야함. 현재는 schduler가 할당하기 직전
         c->proc = p;
         swtch(&c->context, &p->context);
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
+        // 이제 한 tick 지나고 다시 돌아왔음. 
+        // -> 현재 시각 확인 -> 시간 측정
+        tick = ticks - tick_prev;
+        // as lab05, 1 tick -> 100ms 라고 가정,
+        // virrun 의 단위는 0.1 ms라 가정.
+        switch (p->nice) {
+          case (-3):
+            p->virrun += 125 * tick;
+            break;
+          case (-2):
+            p->virrun += 250 * tick;
+            break;
+          case (-1):
+            p->virrun += 500 * tick;  
+            break;
+          case (0):
+            p->virrun += 1000 * tick;
+            break;  
+          case (1):
+            p->virrun += 2000 * tick;  
+            break;
+          case (2):
+            p->virrun += 4000 * tick;  
+            break;
+          default:
+            panic("nice");
+        }
+        if(p->state == RUNNABLE){
+          // 일단 끌어내리긴 했는데, 애가 다시 올라갈 가능성이 있음
+          // RUNNABLE 이라면 다시 tree에 넣어주기.
+          // 애초에 tree엔 모든 RUNNABLE 프로세스가 올라가서 스케줄링 되길 기다리는중...
+          p->node.key = p->virrun;
+          rb_insert(&proctree, &p->node);
+        }
         c->proc = 0;
         found = 1;
+      }
+      else{
+        // tree에 올라가있고, 이게 가장 최적값인데 RUNNABLE이 아니다?
+        // 이미 사라졌거나 사라지고 있거나 뭐 자고있는 등, 아무튼 원하는 값이 아님.
+        // 또한 RUNNABLE이면서 가장 최적의 값인 걸 찾아야하니, 이걸 없애서 다음 first엔 안나오게 해야함.
+        // 만약에 자고있던 프로세스의 node이고, 그 프로세스가 다시 일어나면 어쩌나?
+        // -> lab06에서처럼 그냥 다시 넣어주면 된다.
+        rb_delete(&proctree, node);
       }
       release(&p->lock);
     }
@@ -580,6 +658,21 @@ wakeup(void *chan)
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
+        struct rb_node *finder;
+        // 여기서도 당연히 최적값인데 RUNNABLE 할 때만 막 일어난 친구에게 주어야한다.
+        while ((finder = rb_first(proctree.root)) != 0) {
+          // 일단 나올때까지 계속 찾는다.
+          if(((struct proc*)(finder->data))->state == RUNNABLE){
+            // 찾았으면 깨울 프로세스의 virrun 갱신
+            p->virrun = finder->key;
+            break;
+          }
+          // 역시 마찬가지로 RUNNALBE이 아니라면 지워주어야한다.
+          rb_delete(&proctree, finder);
+        }
+        p->node.key = p->virrun;
+        // 다시 tree 로 복귀
+        rb_insert(&proctree, &p->node);        
       }
       release(&p->lock);
     }
@@ -600,7 +693,24 @@ kkill(int pid)
       p->killed = 1;
       if(p->state == SLEEPING){
         // Wake process from sleep().
+        // 왜 이렇게 코드가 되는가?
+        // 지연죽임... 강제로 죽이면 프로그램 폭발할수도 있으니까라고 한다
+        // 일단 어찌되었건 자다가 일어났으니 wakeup처럼 똑같이 해줌
         p->state = RUNNABLE;
+        struct rb_node *finder;
+        while ((finder = rb_first(proctree.root)) != 0) {
+          // 일단 나올때까지 계속 찾는다.
+          if(((struct proc*)(finder->data))->state == RUNNABLE){
+            // 찾았으면 깨울 프로세스의 virrun 갱신
+            p->virrun = finder->key;
+            break;
+          }
+          // 역시 마찬가지로 RUNNALBE이 아니라면 지워주어야한다.
+          rb_delete(&proctree, finder);
+        }
+        p->node.key = p->virrun;
+        // 다시 tree 로 복귀
+        rb_insert(&proctree, &p->node);
       }
       release(&p->lock);
       return 0;
@@ -687,4 +797,21 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+}
+
+// todo : nice 값을 이상한 값으로 주는 테스트케이스도 있는가???
+// 그냥 물어보는게 좋겠다
+
+int
+set_nice(int nice)
+{
+  if(nice >= -3 && nice <= 2){
+    struct proc* p =myproc();
+    p->nice = nice;
+    return 1;
+  }
+  else {
+    return 0;
+  }
+  return 0;
 }

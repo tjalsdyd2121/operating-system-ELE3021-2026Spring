@@ -8,6 +8,13 @@
 #include "vm.h"
 
 uint64
+sys_set_nice(void){
+  int n;
+  argint(0, &n);
+  return set_nice(n);
+}
+
+uint64
 sys_exit(void)
 {
   int n;
