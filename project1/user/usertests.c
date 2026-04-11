@@ -2790,6 +2790,322 @@ lazy_sbrk(char *s)
   return 0;
 }
 
+// delay;
+void delay_ticks(int n) {
+  for(int i = 0; i < n; i++) { volatile int dummy = 0; dummy = dummy + 1; }
+}
+
+void spin_and_print_limit(char* name, int print_limit) {
+  int last_virrun = -1;
+  int print_count = 0;
+  for(long i = 0; ; i++) {
+    if(i % 15000000 == 0) { 
+      int v = getvirrun();
+      int p = getpid();
+      if(v != last_virrun) {
+        printf("  [%s] = %d virrun: %d\n", name, p, v);
+        last_virrun = v;
+        print_count++;
+        if(print_count >= print_limit) break;
+      }
+    }
+  }
+}
+
+int cfs_sleep_test(char *s) {
+  printf("\n==================================================\n");
+  printf(" Test start here \n");
+  printf("==================================================\n\n");
+
+  int pipe_h_start[2], pipe_m_start[2], pipe_l_start[2];
+  int pipe_h_sleep[2];
+  
+  pipe(pipe_h_start); pipe(pipe_m_start); pipe(pipe_l_start);
+  pipe(pipe_h_sleep);
+
+  // warm it up
+  int pid_bg;
+  if((pid_bg = fork()) == 0) {
+    set_nice(0);
+    while(1) { volatile int dummy = 0; dummy++; }
+  }
+
+  // nice = -3 process
+  if(fork() == 0) {
+    set_nice(-3);
+    char c; 
+    read(pipe_h_start[0], &c, 1);
+    printf(" print for nice = -3, 8 times \n");
+    spin_and_print_limit("(nice=-3)", 8);
+    
+    printf("\n nice = -3 process  sleep here \n\n");
+    read(pipe_h_sleep[0], &c, 1); 
+    
+    printf(" print for nice = -3, 20 times \n");
+    spin_and_print_limit("(nice=-3)", 20); 
+    exit(0);
+  }
+
+  // nice = 0 process
+  if(fork() == 0) {
+    set_nice(0);
+    char c; read(pipe_m_start[0], &c, 1);
+
+    // give some times for nice = 0 process
+    printf(" print for nice = 0, 3 times \n");
+    spin_and_print_limit("(nice= 0)", 3);
+    
+    printf("\n  nice = 0 process fork here but its child set to nice = -2 \n\n");
+    
+    if(fork() == 0) {
+      set_nice(-2);
+      printf(" print for nice = -2, 25 times \n");
+      spin_and_print_limit("nice=-2", 25); 
+      exit(0);
+    }
+    
+    spin_and_print_limit("nice= 0", 12);
+    wait(0); 
+    exit(0);
+  }
+
+  if(fork() == 0) {
+    set_nice(2);
+    char c; read(pipe_l_start[0], &c, 1);
+    spin_and_print_limit("(nice= 2)", 6);
+    exit(0);
+  }
+
+  // ================= 감독의 무대 연출 =================
+  delay_ticks(50000000); 
+
+  printf("nice = -3 process waked very first \n");
+  write(pipe_h_start[1], "x", 1);
+  delay_ticks(200000000); 
+
+  printf("Then nice = 0 process waked\n");
+  write(pipe_m_start[1], "x", 1);
+  delay_ticks(150000000); 
+
+  printf("Then nice = 2 process waked\n");
+  write(pipe_l_start[1], "x", 1);
+  delay_ticks(400000000); 
+
+  printf("Then nice = -3 process waked again\n");
+  write(pipe_h_sleep[1], "x", 1); 
+
+  wait(0); wait(0); wait(0);
+  kill(pid_bg); 
+  wait(0);
+
+  close(pipe_h_start[0]); close(pipe_h_start[1]);
+  close(pipe_m_start[0]); close(pipe_m_start[1]);
+  close(pipe_l_start[0]); close(pipe_l_start[1]);
+  close(pipe_h_sleep[0]); close(pipe_h_sleep[1]);
+  
+  printf("\n==================================================\n");
+  printf("Test Finished \n");
+  printf("==================================================\n");
+  return 0;
+}
+
+void spin_and_print(char* name, int loops) {
+  int last_virrun = -1;
+  for(int i = 0; i < loops; i++) {
+    volatile int dummy = 0;
+    dummy = dummy + 1;
+
+    if (i % 20000000 == 0) {
+      int current_virrun = getvirrun(); 
+      if(current_virrun != last_virrun) {
+        printf("  [%s] Running! virrun: %d\n", name, current_virrun);
+        last_virrun = current_virrun;
+      }
+    }
+  }
+}
+
+void delay_parent() {
+  volatile int dummy = 0;
+  for(int i = 0; i < 50000000; i++) { dummy = dummy + 1; }
+}
+
+int
+cfs_syscall_test(char *s)
+{
+  printf("--- Starting CFS Syscall Test ---\n");
+  int p[2];
+  int pid1, pid2, pid3;
+
+  printf("\n=== Test 1: Sleep/Wakeup (nice=-3 vs nice=0) ===\n");
+  pipe(p);
+  
+  if((pid1 = fork()) == 0){ 
+    set_nice(0);
+    spin_and_print("Test1-Bg(nice=0)", 100000000);
+    exit(0);
+  }
+  
+  if((pid2 = fork()) == 0){ 
+    set_nice(-3);
+    char c;
+    read(p[0], &c, 1); 
+    printf("  [Test1-Sleep(nice=-3)] WOKEN UP!\n");
+    spin_and_print("Test1-Sleep(nice=-3)", 50000000);
+    exit(0);
+  }
+
+  delay_parent(); 
+  printf("[Parent] Waking up the nice=-3 process...\n");
+  write(p[1], "x", 1); 
+  
+  wait(0); wait(0);
+  close(p[0]); close(p[1]);
+
+
+ 
+  printf("\n=== Test 2: Kill sleeping process (nice=2) ===\n");
+  pipe(p);
+
+  if((pid1 = fork()) == 0){ 
+    set_nice(0);
+    spin_and_print("Test2-Bg(nice=0)", 100000000);
+    exit(0);
+  }
+
+  if((pid2 = fork()) == 0){ 
+    set_nice(2);
+    char c;
+    printf("  [Test2-Sleep(nice=2)] Going to sleep...\n");
+    read(p[0], &c, 1); 
+    exit(0);
+  }
+
+  delay_parent();
+  printf("[Parent] Killing the sleeping nice=2 process...\n");
+  kill(pid2); 
+  wait(0); wait(0);
+  close(p[0]); close(p[1]);
+
+
+  
+  printf("\n=== Test 3: Kill running process (nice=-2 vs nice=0) ===\n");
+  
+  if((pid1 = fork()) == 0){ 
+    set_nice(0);
+    spin_and_print("Test3-Bg(nice=0)", 200000000);
+    exit(0);
+  }
+
+  if((pid2 = fork()) == 0){ 
+    set_nice(-2);
+    spin_and_print("Test3-Target(nice=-2)", 200000000);
+    exit(0);
+  }
+
+  delay_parent();
+  printf("[Parent] Killing Target(nice=-2)\n");
+  kill(pid2);
+  
+  wait(0); wait(0);
+  printf("\n=== Test 4: Thundering Herd (-3, 0, 2) ===\n");
+  pipe(p);
+  
+  if((pid1 = fork()) == 0){ set_nice(-3); char c; read(p[0], &c, 1); spin_and_print("Test4-High(nice=-3)", 100000000); exit(0); }
+  if((pid2 = fork()) == 0){ set_nice(0);  char c; read(p[0], &c, 1); spin_and_print("Test4-Mid(nice=0)",   100000000); exit(0); }
+  if((pid3 = fork()) == 0){ set_nice(2);  char c; read(p[0], &c, 1); spin_and_print("Test4-Low(nice=2)",   100000000); exit(0); }
+
+  printf("[Parent] All children sleeping. Waking them all at once\n");
+  write(p[1], "xxx", 3); 
+  
+  wait(0); wait(0); wait(0);
+  close(p[0]); close(p[1]);
+
+  printf("\n--- CFS Syscall Test Finished ---\n");
+  return 0;
+}
+void delay() {
+  volatile int dummy = 0;
+  for(int i = 0; i < 10000000; i++) {
+    dummy = dummy + 1;
+  }
+}
+
+int
+cfs_lifecycle_test(char *s)
+{
+  printf("--- Starting Complex CFS Nice Test ---\n");
+  int pid;
+  int p[2];
+
+  printf("  Test 1: Sleep/Wakeup with nice = -3\n");
+  pipe(p);
+  if((pid = fork()) == 0){
+    set_nice(-3); 
+    char c;
+    read(p[0], &c, 1);
+    exit(0);
+  }
+  delay();
+  write(p[1], "x", 1);
+  wait(0);
+  close(p[0]); close(p[1]);
+  printf("  Test 1 passed\n");
+
+  printf("  Test 2: Kill sleeping process with nice = 2\n");
+  pipe(p);
+  if((pid = fork()) == 0){
+    set_nice(2); 
+    char c;
+    read(p[0], &c, 1);
+    exit(0);
+  }
+  delay();
+  kill(pid);
+  wait(0);
+  close(p[0]); close(p[1]);
+  printf("  Test 2 passed\n");
+
+  printf("  Test 3: Kill running process with nice = -2\n");
+  if((pid = fork()) == 0){
+    set_nice(-2);
+    for(;;) {
+    }
+  }
+  delay(); 
+  kill(pid); 
+  wait(0);
+  printf("  Test 3 passed\n");
+
+  printf("  Test 4: Mixed nice Thundering Herd (-3, 0, 2)\n");
+  pipe(p);
+  int nice_vals[3] = {-3, 0, 2}; // 각각 최고, 기본, 최하 우선순위
+  
+  for(int i = 0; i < 3; i++) {
+    if(fork() == 0) {
+      set_nice(nice_vals[i]);
+      char c;
+      read(p[0], &c, 1); 
+      for(int j = 0; j < 500000000; j++) {
+        volatile int dummy = 0; 
+        dummy = dummy + 1;
+      }
+      exit(0);
+    }
+  }
+  
+  delay(); 
+  write(p[1], "xxx", 3); 
+  for(int i = 0; i < 3; i++) {
+    wait(0);
+  }
+  close(p[0]); close(p[1]);
+  printf("  Test 4 passed\n");
+
+  printf("--- Complex CFS Nice Test Finished ---\n");
+  return 0;
+}
+
 
 int count_work(int ticks_duration) {
   int start = uptime();
@@ -3058,6 +3374,9 @@ struct test {
   {lazy_copy, "lazy_copy"},
   {lazy_sbrk, "lazy_sbrk"},
   {cfstest, "cfstest"},
+  {cfs_lifecycle_test, "cfs_lifecycle_test"},
+  {cfs_syscall_test,"cfs_syscall_test"},
+  {cfs_sleep_test, "cfs_sleep_test"},
   { 0, 0},
 };
 

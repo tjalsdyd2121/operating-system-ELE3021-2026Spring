@@ -1,0 +1,105 @@
+xv6 kernel is booting
+
+init: starting sh
+$ usertests cfs_sleep_test
+usertests starting
+test cfs_sleep_test: 
+==================================================
+ Test start here 
+==================================================
+
+nice = -3 process waked very first 
+  [(nice=-3)] = 6 virrun: 10000
+  [(nice=-3)] = 6 virrun: 10125
+  [(nice=-3)] = 6 virrun: 10250
+  [(nice=-3)] = 6 virrun: 10375
+  [(nice=-3)] = 6 virrun: 10500
+  [(nice=-3)] = 6 virrun: 10625
+  [(nice=-3)] = 6 virrun: 10750
+  [(nice=-3)] = 6 virrun: 10875
+
+ nice = -3 process  sleep here 
+
+Then nice = 0 process waked
+  [(nice= 0)] = 7 virrun: 12000
+  [(nice= 0)] = 7 virrun: 13000
+Then nice = 2 process waked
+  [(nice= 0)] = 7 virrun: 14000
+
+  nice = 0 process fork here but its child set to nice = -2 
+
+  [nice= 0] = 7 virrun: 14000
+  [(nice= 2)] = 8 virrun: 14000
+ nice = -2 had some times here 
+  [nice=-2] = 9 virrun: 14000
+  [nice=-2] = 9 virrun: 14250
+  [nice=-2] = 9 virrun: 14500
+  [nice=-2] = 9 virrun: 14750
+  [nice= 0] = 7 virrun: 15000
+  [nice=-2] = 9 virrun: 15000
+  [nice=-2] = 9 virrun: 15250
+  [nice=-2] = 9 virrun: 15500
+  [nice=-2] = 9 virrun: 15750
+  [nice= 0] = 7 virrun: 16000
+  [nice=-2] = 9 virrun: 16000
+  [nice=-2] = 9 virrun: 16250
+  [nice=-2] = 9 virrun: 16500
+  [nice=-2] = 9 virrun: 16750
+  [nice= 0] = 7 virrun: 17000
+  [nice=-2] = 9 virrun: 17000
+  [nice=-2] = 9 virrun: 17250
+  [nice=-2] = 9 virrun: 17500
+  [nice=-2] = 9 virrun: 17750
+  [(nice= 2)] = 8 virrun: 18000
+  [nice= 0] = 7 virrun: 18000
+  [nice=-2] = 9 virrun: 18000
+  [nice=-2] = 9 virrun: 18250
+  [nice=-2] = 9 virrun: 18500
+  [nice=-2] = 9 virrun: 18750
+  [nice= 0] = 7 virrun: 19000
+  [nice=-2] = 9 virrun: 19000
+  [nice=-2] = 9 virrun: 19250
+  [nice=-2] = 9 virrun: 19500
+  [nice=-2] = 9 virrun: 19750
+Then nice = -3 process waked again
+  [nice= 0] = 7 virrun: 20000
+  [nice=-2] = 9 virrun: 20000
+
+  nice = -3 process waked here 
+
+  [(nice=-3)] = 6 virrun: 20000
+  [(nice=-3)] = 6 virrun: 20125
+  [(nice=-3)] = 6 virrun: 20250
+  [(nice=-3)] = 6 virrun: 20375
+  [(nice=-3)] = 6 virrun: 20500
+  [(nice=-3)] = 6 virrun: 20625
+  [(nice=-3)] = 6 virrun: 20750
+  [(nice=-3)] = 6 virrun: 20875
+  [nice= 0] = 7 virrun: 21000
+  [(nice=-3)] = 6 virrun: 21000
+  [(nice=-3)] = 6 virrun: 21125
+  [(nice=-3)] = 6 virrun: 21250
+  [(nice=-3)] = 6 virrun: 21375
+  [(nice=-3)] = 6 virrun: 21500
+  [(nice=-3)] = 6 virrun: 21625
+  [(nice=-3)] = 6 virrun: 21750
+  [(nice=-3)] = 6 virrun: 21875
+  [(nice= 2)] = 8 virrun: 22000
+  [nice= 0] = 7 virrun: 22000
+  [(nice=-3)] = 6 virrun: 22000
+  [(nice=-3)] = 6 virrun: 22125
+  [(nice=-3)] = 6 virrun: 22250
+  [(nice=-3)] = 6 virrun: 22375
+  [nice= 0] = 7 virrun: 23000
+  [nice= 0] = 7 virrun: 24000
+  [nice= 0] = 7 virrun: 25000
+  [(nice= 2)] = 8 virrun: 26000
+  [(nice= 2)] = 8 virrun: 30000
+  [(nice= 2)] = 8 virrun: 34000
+
+==================================================
+Test Finished 
+==================================================
+PASS
+PASS ALL TESTS
+$ 

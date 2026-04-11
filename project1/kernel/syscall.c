@@ -102,6 +102,8 @@ extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
 extern uint64 sys_set_nice(void);
+extern uint64 sys_getvirrun(void);
+
 
 
 // An array mapping syscall numbers from syscall.h
@@ -129,6 +131,8 @@ static uint64 (*syscalls[])(void) = {
 [SYS_mkdir]   sys_mkdir,
 [SYS_close]   sys_close,
 [SYS_set_nice]   sys_set_nice,
+[SYS_getvirrun]   sys_getvirrun,
+
 
 };
 

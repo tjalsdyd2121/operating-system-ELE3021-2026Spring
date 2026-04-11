@@ -476,6 +476,9 @@ scheduler(void)
         rb_delete(&proctree, node);
         // 일단 제거하기.. 오버헤드가 있겠지만 일단 이렇게 구현
         p->state = RUNNING;
+
+        //printf("[SCHED] CPU picks PID %d (virrun: %lu)\n", p->pid, p->virrun);
+
         tick_prev = ticks;
         c->proc = p;
         swtch(&c->context, &p->context);
@@ -506,6 +509,7 @@ scheduler(void)
           default:
             panic("nice");
         }
+        //printf("[SCHED] PID %d ran for %lu ticks, new virrun: %lu\n", p->pid, tick, p->virrun);
         if(p->state == RUNNABLE){
           p->node.key = p->virrun;
           rb_insert(&proctree, &p->node);
@@ -624,7 +628,7 @@ sleep(void *chan, struct spinlock *lk)
   // Go to sleep.
   p->chan = chan;
   p->state = SLEEPING;
-
+  //printf("[STATE] PID %d -> SLEEPING (waiting for %p)\n", p->pid, chan);
   sched();
 
   // Tidy up.
@@ -663,6 +667,7 @@ wakeup(void *chan)
         }
         p->node.key = p->virrun;
         //p->virrun = finder->key;
+        //printf("[STATE] PID %d -> RUNNABLE (woken up, new virrun: %lu)\n", p->pid, p->virrun);
         rb_insert(&proctree, &p->node);        
       }
       release(&p->lock);
@@ -799,4 +804,10 @@ set_nice(int nice)
     return 0;
   }
   return 0;
+}
+int
+getvirrun(void)
+{
+  struct proc* p = myproc();
+  return p->virrun;
 }

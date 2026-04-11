@@ -25,6 +25,7 @@ char* sys_sbrk(int,int);
 int pause(int);
 int uptime(void);
 int set_nice(int);
+int getvirrun(void);
 
 // ulib.c
 int stat(const char*, struct stat*);
