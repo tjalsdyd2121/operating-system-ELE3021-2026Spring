@@ -15,6 +15,8 @@ struct proc *initproc;
 
 // as tree.
 struct rb_tree proctree;
+// CPU가 여러개라면, tree 역시 CS인듯
+struct spinlock proctree_lock;
 
 int nextpid = 1;
 struct spinlock pid_lock;
@@ -55,6 +57,7 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&proctree_lock, "proctree_lock");
   for(p = proc; p < &proc[NPROC]; p++) {
       initlock(&p->lock, "proc");
       p->state = UNUSED;
@@ -177,7 +180,10 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
-  // todo : node 값은 어쩌지...
+  // todo : node 값은 어쩌지 -> 일단 0으로 바꿔주기
+  // 나중에 alloc 다시 할때 알아서 넣어줄듯.
+  p->node.data = 0;
+  p->node.key = 0;
   p->nice = 0;
   p->virrun = 0;
 
@@ -243,7 +249,10 @@ userinit(void)
   // as lab06; 최초의 프로세스니까 0으로 할당.
   p->node.data = p;
   p->node.key = 0;
+  acquire(&proctree_lock);
   rb_insert(&proctree, &p->node);
+  release(&proctree_lock);
+  // p->lock은 allocproc에서 acquire.
   release(&p->lock);
 }
 
@@ -323,7 +332,9 @@ kfork(void)
   np->node.data = np;
   // priority는 virrun이니, key.
   np->node.key = np->virrun;
+  acquire(&proctree_lock);
   rb_insert(&proctree, &np->node);
+  acquire(&proctree_lock);
   release(&np->lock);
 
   return pid;
@@ -464,7 +475,8 @@ scheduler(void)
     // and wfi.
     intr_on();
     intr_off();
-
+    
+    acquire(&proctree_lock);
     int found = 0;
     while((node = rb_first(proctree.root)) != 0) {
       // RUNNALBE 인지 아닌지 일단 모르지만, 최소값을 가지는 node 불러오기.
@@ -478,6 +490,8 @@ scheduler(void)
         // 일단 제거하기.. 오버헤드가 있겠지만 일단 이렇게 구현
         // 매 tick마다 (매 timer interrput마다) 일단 끌어내리고 다시 올리고...
         // 최적화 여지 있긴함
+        release(&proctree_lock);
+        // 일단 tree 작업 더 할거 없음
         p->state = RUNNING;
         tick_prev = ticks;
         // 시간 재기 시작해야함. 현재는 schduler가 할당하기 직전
@@ -517,11 +531,14 @@ scheduler(void)
           // 일단 끌어내리긴 했는데, 애가 다시 올라갈 가능성이 있음
           // RUNNABLE 이라면 다시 tree에 넣어주기.
           // 애초에 tree엔 모든 RUNNABLE 프로세스가 올라가서 스케줄링 되길 기다리는중...
+          acquire(&proctree_lock);
           p->node.key = p->virrun;
           rb_insert(&proctree, &p->node);
+          release(&proctree_lock);
         }
         c->proc = 0;
         found = 1;
+        break;
       }
       else{
         // tree에 올라가있고, 이게 가장 최적값인데 RUNNABLE이 아니다?
@@ -655,6 +672,8 @@ wakeup(void *chan)
 
   for(p = proc; p < &proc[NPROC]; p++) {
     if(p != myproc()){
+      // lab06에서 강조되었던 것처럼,~ 다른 함수랑 순서 똑같이 해주기. 
+      acquire(&proctree_lock);
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
@@ -675,6 +694,7 @@ wakeup(void *chan)
         rb_insert(&proctree, &p->node);        
       }
       release(&p->lock);
+      release(&proctree_lock);
     }
   }
 }
@@ -798,9 +818,6 @@ procdump(void)
     printf("\n");
   }
 }
-
-// todo : nice 값을 이상한 값으로 주는 테스트케이스도 있는가???
-// 그냥 물어보는게 좋겠다
 
 int
 set_nice(int nice)
