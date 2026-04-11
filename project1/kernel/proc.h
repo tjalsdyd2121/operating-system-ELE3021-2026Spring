@@ -104,7 +104,9 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   uint64 virrun; // in lab05, we know that tick is 100ms.
-  // so virrun as ms second.
-  int nice; // -3 to 2. 
+  // so virrun as 0.1 ms second.
+  int nice; 
+  // 0 -> increase virrun 1000 per 1 tick, 
+  // -3 -> increase virrun 125 per 1 tick...
   char name[16];               // Process name (debugging)
 };

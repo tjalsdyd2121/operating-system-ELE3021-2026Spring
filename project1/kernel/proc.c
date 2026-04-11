@@ -5,12 +5,15 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "rbtree.h"
 
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
 
 struct proc *initproc;
+
+struct rb_tree proctree;
 
 int nextpid = 1;
 struct spinlock pid_lock;
@@ -124,6 +127,9 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  // 일단 0으로 초기화.
+  p->virrun = 0;
+  p->nice = 0;
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -168,6 +174,8 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  p->nice = 0;
+  p->virrun = 0;
   p->state = UNUSED;
 }
 
@@ -227,7 +235,10 @@ userinit(void)
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
-
+  struct rb_node root;
+  root.data = p;
+  root.key = 0;
+  proctree.root = &root;
   release(&p->lock);
 }
 
@@ -300,6 +311,14 @@ kfork(void)
 
   acquire(&np->lock);
   np->state = RUNNABLE;
+  // inherit nice and virrun.
+  np->nice = p->nice;
+  np->virrun = p-> virrun;
+  struct rb_node node;
+  // data indicates the process struct.
+  node.data = np;
+  node.key = np->virrun;
+  rb_insert(&proctree, &node);
   release(&np->lock);
 
   return pid;
@@ -425,8 +444,10 @@ void
 scheduler(void)
 {
   struct proc *p;
+  struct rb_node *node;
   struct cpu *c = mycpu();
-
+  uint64 tick_prev;
+  uint64 tick;
   c->proc = 0;
   for(;;){
     // The most recent process to run may have had interrupts
@@ -438,20 +459,54 @@ scheduler(void)
     intr_off();
 
     int found = 0;
-    for(p = proc; p < &proc[NPROC]; p++) {
+    while((node = rb_first(proctree.root)) != 0) {
+      p = node->data;
       acquire(&p->lock);
       if(p->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
+        tick_prev = ticks;
         c->proc = p;
         swtch(&c->context, &p->context);
-
+        
         // Process is done running for now.
         // It should have changed its p->state before coming back.
+        // here, p is not anymore RUNNING.
+        tick = ticks - tick_prev;
+        switch (p->nice) {
+          case (-3):
+            p->virrun += 125 * tick;
+            break;
+          case (-2):
+            p->virrun += 250 * tick;
+            break;
+          case (-1):
+            p->virrun += 500 * tick;  
+            break;
+          case (0):
+            p->virrun += 1000 * tick;
+            break;  
+          case (1):
+            p->virrun += 2000 * tick;  
+            break;
+          case (2):
+            p->virrun += 4000 * tick;  
+            break;
+          default:
+            panic("nice");
+        }
+        node->key = p->virrun;
         c->proc = 0;
         found = 1;
+      }
+      else{
+        // when it is not available... sleep, killed, etc...
+        // but if we wake up this later,
+        // its virrun would be updated and inserted into tree.
+        // so we can just delete now.... maybe? z
+        rb_delete(&proctree, node);
       }
       release(&p->lock);
     }
@@ -580,6 +635,20 @@ wakeup(void *chan)
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
+        // For waken proc, give minimum virrun...
+        // p->virrun =
+        struct rb_node node;
+        struct rb_node *finder;
+        // 최솟값을 불러오고, 그게 runnable일 때만 그걸 node 값에 넣자.
+        while ((((struct proc*)(finder = rb_first(proctree.root)->data))->state) == RUNNABLE) {
+          // RUNNABLE 이 아니라면, 뭐 SLEEP,Zombie 등등...
+          // TODO : 이 값을 tree 에서 delete 를 해야하나??
+          // 자고 있는애를 스케줄링에서 고려를 안하는 건 맞는데, 나중에 다시 깨서 돌아올 수 있는데 음 그게;
+        }
+        node.data = p;
+        node.key = finder->key;
+        p->virrun = finder->key;
+        rb_insert(&proctree, &node);        
       }
       release(&p->lock);
     }
@@ -601,6 +670,18 @@ kkill(int pid)
       if(p->state == SLEEPING){
         // Wake process from sleep().
         p->state = RUNNABLE;
+        struct rb_node node;
+        struct rb_node *finder;
+        // 최솟값을 불러오고, 그게 runnable일 때만 그걸 node 값에 넣자.
+        while ((((struct proc*)(finder = rb_first(proctree.root)->data))->state) == RUNNABLE) {
+          // RUNNABLE 이 아니라면, 뭐 SLEEP,Zombie 등등...
+          // TODO : 이 값을 tree 에서 delete 를 해야하나??
+          // 자고 있는애를 스케줄링에서 고려를 안하는 건 맞는데, 나중에 다시 깨서 돌아올 수 있는데 음 그게;
+        }
+        node.data = p;
+        node.key = finder->key;
+        p->virrun = finder->key;
+        rb_insert(&proctree, &node);  
       }
       release(&p->lock);
       return 0;
