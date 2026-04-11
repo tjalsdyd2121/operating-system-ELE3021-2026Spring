@@ -1,3 +1,4 @@
+#include "rbtree.h"
 // Saved registers for kernel context switches.
 struct context {
   uint64 ra;
@@ -103,6 +104,7 @@ struct proc {
   struct context context;      // swtch() here to run process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
+  struct rb_node node;
   uint64 virrun; // in lab05, we know that tick is 100ms.
   // so virrun as 0.1 ms second.
   int nice; 

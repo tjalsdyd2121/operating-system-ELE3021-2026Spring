@@ -1,11 +1,11 @@
 #include "types.h"
 #include "param.h"
+#include "rbtree.h"
 #include "memlayout.h"
 #include "riscv.h"
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
-#include "rbtree.h"
 
 struct cpu cpus[NCPU];
 
@@ -235,10 +235,14 @@ userinit(void)
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
-  struct rb_node root;
-  root.data = p;
-  root.key = 0;
-  proctree.root = &root;
+  p->node.data = p;
+  p->node.key = 0;
+  rb_insert(&proctree, &p->node);
+  //proctree.root = &p->node;
+  // struct rb_node root;
+  // root.data = p;
+  // root.key = 0;
+  // proctree.root = &root;
   release(&p->lock);
 }
 
@@ -314,11 +318,14 @@ kfork(void)
   // inherit nice and virrun.
   np->nice = p->nice;
   np->virrun = p-> virrun;
-  struct rb_node node;
-  // data indicates the process struct.
-  node.data = np;
-  node.key = np->virrun;
-  rb_insert(&proctree, &node);
+  np->node.data = np;
+  np->node.key = np->virrun;
+  rb_insert(&proctree, &np->node);
+  // struct rb_node node;
+  // // data indicates the process struct.
+  // node.data = np;
+  // node.key = np->virrun;
+  // rb_insert(&proctree, &node);
   release(&np->lock);
 
   return pid;
@@ -466,6 +473,8 @@ scheduler(void)
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
+        rb_delete(&proctree, node);
+        // 일단 제거하기.. 오버헤드가 있겠지만 일단 이렇게 구현
         p->state = RUNNING;
         tick_prev = ticks;
         c->proc = p;
@@ -497,7 +506,10 @@ scheduler(void)
           default:
             panic("nice");
         }
-        node->key = p->virrun;
+        if(p->state == RUNNABLE){
+          p->node.key = p->virrun;
+          rb_insert(&proctree, &p->node);
+        }
         c->proc = 0;
         found = 1;
       }
@@ -635,20 +647,23 @@ wakeup(void *chan)
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
-        // For waken proc, give minimum virrun...
-        // p->virrun =
-        struct rb_node node;
+        // todo : wake p up
+        p->state = RUNNABLE;
         struct rb_node *finder;
         // 최솟값을 불러오고, 그게 runnable일 때만 그걸 node 값에 넣자.
-        while ((((struct proc*)(finder = rb_first(proctree.root)->data))->state) == RUNNABLE) {
+        while ((finder = rb_first(proctree.root)) != 0) {
+          if(((struct proc*)(finder->data))->state == RUNNABLE){
+            p->virrun = finder->key;
+            break;
+          }
+          rb_delete(&proctree, finder);
           // RUNNABLE 이 아니라면, 뭐 SLEEP,Zombie 등등...
           // TODO : 이 값을 tree 에서 delete 를 해야하나??
           // 자고 있는애를 스케줄링에서 고려를 안하는 건 맞는데, 나중에 다시 깨서 돌아올 수 있는데 음 그게;
         }
-        node.data = p;
-        node.key = finder->key;
-        p->virrun = finder->key;
-        rb_insert(&proctree, &node);        
+        p->node.key = p->virrun;
+        //p->virrun = finder->key;
+        rb_insert(&proctree, &p->node);        
       }
       release(&p->lock);
     }
@@ -668,20 +683,23 @@ kkill(int pid)
     if(p->pid == pid){
       p->killed = 1;
       if(p->state == SLEEPING){
-        // Wake process from sleep().
+        // todo : wake p up
         p->state = RUNNABLE;
-        struct rb_node node;
         struct rb_node *finder;
         // 최솟값을 불러오고, 그게 runnable일 때만 그걸 node 값에 넣자.
-        while ((((struct proc*)(finder = rb_first(proctree.root)->data))->state) == RUNNABLE) {
+        while ((finder = rb_first(proctree.root)) != 0) {
+          if(((struct proc*)(finder->data))->state == RUNNABLE){
+            p->virrun = finder->key;
+            break;
+          }
+          rb_delete(&proctree, finder);
           // RUNNABLE 이 아니라면, 뭐 SLEEP,Zombie 등등...
           // TODO : 이 값을 tree 에서 delete 를 해야하나??
           // 자고 있는애를 스케줄링에서 고려를 안하는 건 맞는데, 나중에 다시 깨서 돌아올 수 있는데 음 그게;
         }
-        node.data = p;
-        node.key = finder->key;
-        p->virrun = finder->key;
-        rb_insert(&proctree, &node);  
+        p->node.key = p->virrun;
+        //p->virrun = finder->key;
+        rb_insert(&proctree, &p->node);
       }
       release(&p->lock);
       return 0;
@@ -768,4 +786,17 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+}
+int
+set_nice(int nice)
+{
+  if(nice >= -3 && nice <= 2){
+    struct proc* p =myproc();
+    p->nice = nice;
+    return 1;
+  }
+  else {
+    return 0;
+  }
+  return 0;
 }
