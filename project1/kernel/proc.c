@@ -463,7 +463,6 @@ kwait(uint64 addr)
 void
 scheduler(void)
 {
-  printf("test \n");
   struct proc *p;
   struct cpu *c = mycpu();
   struct rb_node *node;
