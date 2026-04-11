@@ -334,7 +334,7 @@ kfork(void)
   np->node.key = np->virrun;
   acquire(&proctree_lock);
   rb_insert(&proctree, &np->node);
-  acquire(&proctree_lock);
+  release(&proctree_lock);
   release(&np->lock);
 
   return pid;
@@ -459,6 +459,7 @@ kwait(uint64 addr)
 void
 scheduler(void)
 {
+  printf("test \n");
   struct proc *p;
   struct cpu *c = mycpu();
   struct rb_node *node;
@@ -490,8 +491,10 @@ scheduler(void)
         // 일단 제거하기.. 오버헤드가 있겠지만 일단 이렇게 구현
         // 매 tick마다 (매 timer interrput마다) 일단 끌어내리고 다시 올리고...
         // 최적화 여지 있긴함
+        //release(&p->lock);
         release(&proctree_lock);
-        // 일단 tree 작업 더 할거 없음
+        //acquire(&p->lock);
+        // 일단 tree 작업 더 할거 없음 -> 근데 lab06 코드보니까 풀면 안될것 같음
         p->state = RUNNING;
         tick_prev = ticks;
         // 시간 재기 시작해야함. 현재는 schduler가 할당하기 직전
@@ -532,12 +535,19 @@ scheduler(void)
           // RUNNABLE 이라면 다시 tree에 넣어주기.
           // 애초에 tree엔 모든 RUNNABLE 프로세스가 올라가서 스케줄링 되길 기다리는중...
           acquire(&proctree_lock);
+          // acquire(&p->lock);
           p->node.key = p->virrun;
+          // release(&p->lock);
+          
+          // acquire(&proctree_lock);
+          // acquire(&p->lock);
           rb_insert(&proctree, &p->node);
+          // release(&p->lock);
           release(&proctree_lock);
         }
         c->proc = 0;
         found = 1;
+        release(&p->lock);
         break;
       }
       else{
@@ -547,11 +557,14 @@ scheduler(void)
         // 만약에 자고있던 프로세스의 node이고, 그 프로세스가 다시 일어나면 어쩌나?
         // -> lab06에서처럼 그냥 다시 넣어주면 된다.
         rb_delete(&proctree, node);
+        release(&p->lock);
+        // release(&proctree_lock);
       }
-      release(&p->lock);
+      //release(&p->lock);
     }
     if(found == 0) {
       // nothing to run; stop running on this core until an interrupt.
+      release(&proctree_lock);
       asm volatile("wfi");
     }
   }
@@ -669,11 +682,10 @@ void
 wakeup(void *chan)
 {
   struct proc *p;
-
+  acquire(&proctree_lock);
   for(p = proc; p < &proc[NPROC]; p++) {
     if(p != myproc()){
       // lab06에서 강조되었던 것처럼,~ 다른 함수랑 순서 똑같이 해주기. 
-      acquire(&proctree_lock);
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
@@ -694,9 +706,9 @@ wakeup(void *chan)
         rb_insert(&proctree, &p->node);        
       }
       release(&p->lock);
-      release(&proctree_lock);
     }
   }
+  release(&proctree_lock);
 }
 
 // Kill the process with the given pid.
@@ -706,7 +718,7 @@ int
 kkill(int pid)
 {
   struct proc *p;
-
+  acquire(&proctree_lock);
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&p->lock);
     if(p->pid == pid){
@@ -732,11 +744,13 @@ kkill(int pid)
         // 다시 tree 로 복귀
         rb_insert(&proctree, &p->node);
       }
-      release(&p->lock);
+      // release(&p->lock);
+      // release(&proctree_lock);
       return 0;
     }
     release(&p->lock);
   }
+  release(&proctree_lock);
   return -1;
 }
 
