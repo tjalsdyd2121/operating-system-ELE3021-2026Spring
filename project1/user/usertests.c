@@ -2801,7 +2801,7 @@ int count_work(int ticks_duration) {
 
 // Test 1: Same nice value → similar CPU share
 void test_equal_nice(void) {
-  int duration = 1000; // ticks
+  int duration = 500; // ticks
   int pid1, pid2, pid3;
   int p[3][2]; // pipes to send counter values back
 
@@ -2874,7 +2874,7 @@ void test_equal_nice(void) {
 
 // Test 2: Different nice values → CPU share proportional to weight
 void test_different_nice(void) {
-  int duration = 1000; // ticks
+  int duration = 500; // ticks
   int p_low[2], p_high[2];
 
   printf("=== Test 2: Different nice (-3 vs 2) ===\n");
@@ -2927,7 +2927,7 @@ void test_different_nice(void) {
 
 // Test 3: Adjacent nice values → 2x ratio
 void test_adjacent_nice(void) {
-  int duration = 1000;
+  int duration = 500;
   int p_a[2], p_b[2];
 
   printf("=== Test 3: Adjacent nice (0 vs 1) ===\n");

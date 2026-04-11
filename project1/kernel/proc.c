@@ -249,10 +249,12 @@ userinit(void)
   // as lab06; 최초의 프로세스니까 0으로 할당.
   p->node.data = p;
   p->node.key = 0;
+  release(&p->lock);
+  // alloc에서 잠궈왔을 것임.
   acquire(&proctree_lock);
+  acquire(&p->lock);
   rb_insert(&proctree, &p->node);
   release(&proctree_lock);
-  // p->lock은 allocproc에서 acquire.
   release(&p->lock);
 }
 
@@ -332,7 +334,9 @@ kfork(void)
   np->node.data = np;
   // priority는 virrun이니, key.
   np->node.key = np->virrun;
+  release(&np->lock);
   acquire(&proctree_lock);
+  acquire(&np->lock);
   rb_insert(&proctree, &np->node);
   release(&proctree_lock);
   release(&np->lock);
@@ -534,15 +538,16 @@ scheduler(void)
           // 일단 끌어내리긴 했는데, 애가 다시 올라갈 가능성이 있음
           // RUNNABLE 이라면 다시 tree에 넣어주기.
           // 애초에 tree엔 모든 RUNNABLE 프로세스가 올라가서 스케줄링 되길 기다리는중...
+          release(&p->lock);
           acquire(&proctree_lock);
-          // acquire(&p->lock);
+          acquire(&p->lock);
           p->node.key = p->virrun;
           // release(&p->lock);
           
           // acquire(&proctree_lock);
           // acquire(&p->lock);
           rb_insert(&proctree, &p->node);
-          // release(&p->lock);
+          //release(&p->lock);
           release(&proctree_lock);
         }
         c->proc = 0;
@@ -744,8 +749,8 @@ kkill(int pid)
         // 다시 tree 로 복귀
         rb_insert(&proctree, &p->node);
       }
-      // release(&p->lock);
-      // release(&proctree_lock);
+      release(&p->lock);
+      release(&proctree_lock);
       return 0;
     }
     release(&p->lock);
@@ -838,7 +843,9 @@ set_nice(int nice)
 {
   if(nice >= -3 && nice <= 2){
     struct proc* p =myproc();
+    acquire(&p->lock);
     p->nice = nice;
+    release(&p->lock);
     return 1;
   }
   else {
