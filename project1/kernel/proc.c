@@ -134,6 +134,7 @@ found:
   // 일단 0으로 초기화.
   // proc[NPROC]에 자리 찾을 때 쓰는 코드 -> 공간 할당만 하는 것,
   // 나중에 알맞는 값 넣을 수 있음 [kfork 에서. 모든 프로세스는 fork로 태어나니까 여길 거침.]
+  // userinit 도 있긴하다.
   p->virrun = 0;
   p->nice = 0;
 
@@ -330,7 +331,7 @@ kfork(void)
   np->state = RUNNABLE;
   // inherit nice and virrun.
   np->nice = p->nice;
-  np->virrun = p-> virrun;
+  np->virrun = p->virrun;
   np->node.data = np;
   // priority는 virrun이니, key.
   np->node.key = np->virrun;
@@ -485,6 +486,10 @@ scheduler(void)
     while((node = rb_first(proctree.root)) != 0) {
       // RUNNALBE 인지 아닌지 일단 모르지만, 최소값을 가지는 node 불러오기.
       p = node->data;
+      // freeproc에서 0으로 초기화 시켜서 빈 슬롯으로 만드는데, 이러한 프로세스가 남아있다면,?
+      if(p == 0){
+        panic("dead process in rb_tree");
+      }
       acquire(&p->lock);
       if(p->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
@@ -531,11 +536,11 @@ scheduler(void)
             p->virrun += 4000 * tick;  
             break;
           default:
-            panic("nice");
+            panic("invaild nice");
         }
         if(p->state == RUNNABLE){
           // 일단 끌어내리긴 했는데, 애가 다시 올라갈 가능성이 있음
-          // RUNNABLE 이라면 다시 tree에 넣어주기.
+          // 다녀 왔는데도 RUNNABLE 이라면 다시 tree에 넣어주기.
           // 애초에 tree엔 모든 RUNNABLE 프로세스가 올라가서 스케줄링 되길 기다리는중...
           release(&p->lock);
           acquire(&proctree_lock);
@@ -556,10 +561,11 @@ scheduler(void)
       }
       else{
         // tree에 올라가있고, 이게 가장 최적값인데 RUNNABLE이 아니다?
-        // 이미 사라졌거나 사라지고 있거나 뭐 자고있는 등, 아무튼 원하는 값이 아님.
+        // 잘 따져보면 말이 안되는 상황임. [위 if문에서 cpu 점유 이후의 상태를 점검하고 다시 넣었기 때문]
+        // 즉 RUNNABLE 일때만 tree에 넣어주고, CPU 할당 이후 RUNNABLE이 아니면 안넣어주기 때문에 그럴일은 없다
+        // 허나 만약에 그런 상황이 있다면 이미 사라졌거나 사라지고 있거나 뭐 자고있는 등, 아무튼 원하는 값이 아님.
         // 또한 RUNNABLE이면서 가장 최적의 값인 걸 찾아야하니, 이걸 없애서 다음 first엔 안나오게 해야함.
-        // 만약에 자고있던 프로세스의 node이고, 그 프로세스가 다시 일어나면 어쩌나?
-        // -> lab06에서처럼 그냥 다시 넣어주면 된다.
+        printf("test here \n");
         rb_delete(&proctree, node);
         release(&p->lock);
         // release(&proctree_lock);
@@ -693,20 +699,18 @@ wakeup(void *chan)
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
-        struct rb_node *finder;
-        // 여기서도 당연히 최적값인데 RUNNABLE 할 때만 막 일어난 친구에게 주어야한다.
-        while ((finder = rb_first(proctree.root)) != 0) {
-          // 일단 나올때까지 계속 찾는다.
-          if(((struct proc*)(finder->data))->state == RUNNABLE){
-            // 찾았으면 깨울 프로세스의 virrun 갱신
-            p->virrun = finder->key;
-            break;
-          }
-          // 역시 마찬가지로 RUNNALBE이 아니라면 지워주어야한다.
-          rb_delete(&proctree, finder);
+        // lock 관련 문제 때문에 그냥 tree에서 나온 애들은 모두 runnable하다고 가정.
+        // 애초에 runnable이 아닐 수가 없긴하다
+        struct rb_node *finder = rb_first(proctree.root);
+        if(finder != 0){
+          // 가장 좋은 값으로 넣어주기
+          p->virrun = finder->key;
         }
+        // 근데 finder가 0이라면? tree 가 비어있다
+        // -> runnable 한 프로세스가 하나도 없다
+        // 형평성 문제가 없으니 그냥 기존 값 그대로 유지
         p->node.key = p->virrun;
-        // 다시 tree 로 복귀
+        // runnable이니 다시 tree 로 복귀
         rb_insert(&proctree, &p->node);        
       }
       release(&p->lock);
@@ -729,23 +733,19 @@ kkill(int pid)
       p->killed = 1;
       if(p->state == SLEEPING){
         // Wake process from sleep().
-        // 왜 이렇게 코드가 되는가?
         // 지연죽임... 강제로 죽이면 프로그램 폭발할수도 있으니까라고 한다
-        // 일단 어찌되었건 자다가 일어났으니 wakeup처럼 똑같이 해줌
+        // wakeup처럼 똑같이 해줌
         p->state = RUNNABLE;
-        struct rb_node *finder;
-        while ((finder = rb_first(proctree.root)) != 0) {
-          // 일단 나올때까지 계속 찾는다.
-          if(((struct proc*)(finder->data))->state == RUNNABLE){
-            // 찾았으면 깨울 프로세스의 virrun 갱신
-            p->virrun = finder->key;
-            break;
-          }
-          // 역시 마찬가지로 RUNNALBE이 아니라면 지워주어야한다.
-          rb_delete(&proctree, finder);
+        struct rb_node *finder = rb_first(proctree.root);
+        if(finder != 0){
+          // 가장 좋은 값으로 넣어주기
+          p->virrun = finder->key;
         }
+        // 근데 finder가 0이라면? tree 가 비어있다
+        // -> runnable 한 프로세스가 하나도 없다
+        // 형평성 문제가 없으니 그냥 기존 값 그대로 유지
         p->node.key = p->virrun;
-        // 다시 tree 로 복귀
+        // runnable이니 다시 tree 로 복귀
         rb_insert(&proctree, &p->node);
       }
       release(&p->lock);
@@ -845,10 +845,9 @@ set_nice(int nice)
     acquire(&p->lock);
     p->nice = nice;
     release(&p->lock);
-    return 1;
-  }
-  else {
     return 0;
   }
-  return 0;
+  else {
+    return 1;
+  }
 }
