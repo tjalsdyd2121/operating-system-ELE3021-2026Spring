@@ -133,9 +133,10 @@ found:
   // 일단 0으로 초기화.
   // proc[NPROC]에 자리 찾을 때 쓰는 코드 -> 공간 할당만 하는 것,
   // 나중에 알맞는 값 넣을 수 있음 [kfork 에서. 모든 프로세스는 fork로 태어나니까 여길 거침.]
-  // userinit 도 있긴하다.
+  // 명시적으론 userinit 도 있긴하다.
   p->virrun = 0;
   p->nice = 0;
+  p->node.data = p;
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -248,6 +249,8 @@ userinit(void)
   p->state = RUNNABLE;
   // as lab06; 최초의 프로세스니까 0으로 할당.
   p->node.data = p;
+  p->virrun = 0;
+  p->nice = 0;
   p->node.key = 0;
   release(&p->lock);
   // allocproc에서 잠궈왔을 것임.
@@ -467,7 +470,7 @@ scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
-  struct rb_node *node;
+  struct rb_node *finder;
   // 시간 재야함. ticks 가 얼마나 흘렀는가
   uint64 tick_prev;
   uint64 tick;
@@ -484,13 +487,12 @@ scheduler(void)
     // 순서 재조정...
     // 우선 트리 락을 먼저 잡아야한다. cpu 줄 친구를 먼저 알아야 주니까
     acquire(&proctree_lock);
-    node = 0;
-    node = rb_first(proctree.root);
+    finder = rb_first(proctree.root);
     // first는 트리가 비어있을 때 0을 반환
     // 트리가 비어있다는 건 runnable한 프로세스가 없다는 뜻.
     // 즉 found -> 0
-    if(node != 0){
-      p = node->data;
+    if(finder != 0){
+      p = finder->data;
       // freeproc에서 0으로 초기화 시켜서 빈 슬롯으로 만드는데, 이러한 프로세스가 남아있다면,?
       // 물론 그럴 일은 없긴 하다...
       if(p == 0){
@@ -502,7 +504,7 @@ scheduler(void)
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
-        rb_delete(&proctree, node);
+        rb_delete(&proctree, finder);
         // 일단 제거하기.. 오버헤드가 있겠지만 일단 이렇게 구현
         // 매 tick마다 (매 timer interrput마다) 일단 끌어내리고 다시 올리고...
         // 최적화 여지 있긴함
@@ -691,6 +693,7 @@ void
 wakeup(void *chan)
 {
   struct proc *p;
+  struct rb_node *finder;
   // 트리 락 먼저 잡기
   for(p = proc; p < &proc[NPROC]; p++) {
     if(p != myproc()){
@@ -701,7 +704,7 @@ wakeup(void *chan)
         p->state = RUNNABLE;
         // lock 관련 문제 때문에 그냥 tree에서 나온 애들은 모두 runnable하다고 가정.
         // 애초에 runnable이 아닐 수가 없긴하다
-        struct rb_node *finder = rb_first(proctree.root);
+        finder = rb_first(proctree.root);
         if(finder != 0){
           // 가장 좋은 값으로 넣어주기
           p->virrun = finder->key;
@@ -726,6 +729,7 @@ int
 kkill(int pid)
 {
   struct proc *p;
+  struct rb_node *finder;
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&proctree_lock);
     acquire(&p->lock);
@@ -736,7 +740,7 @@ kkill(int pid)
         // 지연죽임... 강제로 죽이면 프로그램 폭발할수도 있으니까라고 한다
         // wakeup처럼 똑같이 해줌
         p->state = RUNNABLE;
-        struct rb_node *finder = rb_first(proctree.root);
+        finder = rb_first(proctree.root);
         if(finder != 0){
           // 가장 좋은 값으로 넣어주기
           p->virrun = finder->key;
