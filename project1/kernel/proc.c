@@ -117,7 +117,6 @@ static struct proc*
 allocproc(void)
 {
   struct proc *p;
-
   for(p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
     if(p->state == UNUSED) {
@@ -251,7 +250,7 @@ userinit(void)
   p->node.data = p;
   p->node.key = 0;
   release(&p->lock);
-  // alloc에서 잠궈왔을 것임.
+  // allocproc에서 잠궈왔을 것임.
   acquire(&proctree_lock);
   acquire(&p->lock);
   rb_insert(&proctree, &p->node);
@@ -336,6 +335,7 @@ kfork(void)
   // priority는 virrun이니, key.
   np->node.key = np->virrun;
   release(&np->lock);
+
   acquire(&proctree_lock);
   acquire(&np->lock);
   rb_insert(&proctree, &np->node);
@@ -461,6 +461,7 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
+/// 111
 void
 scheduler(void)
 {
@@ -480,16 +481,22 @@ scheduler(void)
     // and wfi.
     intr_on();
     intr_off();
-    
+    // 순서 재조정...
+    // 우선 트리 락을 먼저 잡아야한다. cpu 줄 친구를 먼저 알아야 주니까
     acquire(&proctree_lock);
-    int found = 0;
-    while((node = rb_first(proctree.root)) != 0) {
-      // RUNNALBE 인지 아닌지 일단 모르지만, 최소값을 가지는 node 불러오기.
+    node = 0;
+    node = rb_first(proctree.root);
+    // first는 트리가 비어있을 때 0을 반환
+    // 트리가 비어있다는 건 runnable한 프로세스가 없다는 뜻.
+    // 즉 found -> 0
+    if(node != 0){
       p = node->data;
       // freeproc에서 0으로 초기화 시켜서 빈 슬롯으로 만드는데, 이러한 프로세스가 남아있다면,?
+      // 물론 그럴 일은 없긴 하다...
       if(p == 0){
         panic("dead process in rb_tree");
       }
+      // 이제 프로세스 락 잡기
       acquire(&p->lock);
       if(p->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
@@ -499,10 +506,10 @@ scheduler(void)
         // 일단 제거하기.. 오버헤드가 있겠지만 일단 이렇게 구현
         // 매 tick마다 (매 timer interrput마다) 일단 끌어내리고 다시 올리고...
         // 최적화 여지 있긴함
-        //release(&p->lock);
         release(&proctree_lock);
-        //acquire(&p->lock);
         // 일단 tree 작업 더 할거 없음 -> 근데 lab06 코드보니까 풀면 안될것 같음
+        // tree에 대해서는 lock 을 풀고, p lock은 풀면 안된다.
+        // sched로 넘어가서 p 에 대해서 접근해야하기 때문에; sched panic
         p->state = RUNNING;
         tick_prev = ticks;
         // 시간 재기 시작해야함. 현재는 schduler가 할당하기 직전
@@ -543,38 +550,30 @@ scheduler(void)
           // 다녀 왔는데도 RUNNABLE 이라면 다시 tree에 넣어주기.
           // 애초에 tree엔 모든 RUNNABLE 프로세스가 올라가서 스케줄링 되길 기다리는중...
           release(&p->lock);
+          // insert 하려면 트리락 필요함.
+          // 순서 맞춰야하니까 기존에 잡았던거 풀기
+          // 
           acquire(&proctree_lock);
           acquire(&p->lock);
           p->node.key = p->virrun;
-          // release(&p->lock);
-          
-          // acquire(&proctree_lock);
-          // acquire(&p->lock);
           rb_insert(&proctree, &p->node);
           //release(&p->lock);
+          // 트리 락 먼저 풀기 ; 위랑 맞춰주기
           release(&proctree_lock);
         }
-        c->proc = 0;
-        found = 1;
-        release(&p->lock);
-        break;
       }
-      else{
-        // tree에 올라가있고, 이게 가장 최적값인데 RUNNABLE이 아니다?
-        // 잘 따져보면 말이 안되는 상황임. [위 if문에서 cpu 점유 이후의 상태를 점검하고 다시 넣었기 때문]
-        // 즉 RUNNABLE 일때만 tree에 넣어주고, CPU 할당 이후 RUNNABLE이 아니면 안넣어주기 때문에 그럴일은 없다
-        // 허나 만약에 그런 상황이 있다면 이미 사라졌거나 사라지고 있거나 뭐 자고있는 등, 아무튼 원하는 값이 아님.
-        // 또한 RUNNABLE이면서 가장 최적의 값인 걸 찾아야하니, 이걸 없애서 다음 first엔 안나오게 해야함.
-        printf("test here \n");
-        rb_delete(&proctree, node);
-        release(&p->lock);
-        // release(&proctree_lock);
+      else {
+        panic("not runnable process in tree");
       }
-      //release(&p->lock);
+      c->proc = 0;
+      release(&p->lock);
+      // 아직 잡고 있었음. 풀어야함.
     }
-    if(found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+    else{
+      // 트리가 비어있다면 그냥 트리만 확인하고 풀기
+      // -> found = 0
       release(&proctree_lock);
+      // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
     }
   }
@@ -692,10 +691,11 @@ void
 wakeup(void *chan)
 {
   struct proc *p;
-  acquire(&proctree_lock);
+  // 트리 락 먼저 잡기
   for(p = proc; p < &proc[NPROC]; p++) {
     if(p != myproc()){
-      // lab06에서 강조되었던 것처럼,~ 다른 함수랑 순서 똑같이 해주기. 
+      // lab06에서 강조되었던 것처럼,~ 다른 함수랑 순서 똑같이 해주기.
+      acquire(&proctree_lock);
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
         p->state = RUNNABLE;
@@ -713,10 +713,10 @@ wakeup(void *chan)
         // runnable이니 다시 tree 로 복귀
         rb_insert(&proctree, &p->node);        
       }
+      release(&proctree_lock);
       release(&p->lock);
     }
   }
-  release(&proctree_lock);
 }
 
 // Kill the process with the given pid.
@@ -726,8 +726,8 @@ int
 kkill(int pid)
 {
   struct proc *p;
-  acquire(&proctree_lock);
   for(p = proc; p < &proc[NPROC]; p++){
+    acquire(&proctree_lock);
     acquire(&p->lock);
     if(p->pid == pid){
       p->killed = 1;
@@ -748,13 +748,13 @@ kkill(int pid)
         // runnable이니 다시 tree 로 복귀
         rb_insert(&proctree, &p->node);
       }
-      release(&p->lock);
       release(&proctree_lock);
+      release(&p->lock);
       return 0;
     }
+    release(&proctree_lock);
     release(&p->lock);
   }
-  release(&proctree_lock);
   return -1;
 }
 
