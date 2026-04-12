@@ -2790,86 +2790,366 @@ lazy_sbrk(char *s)
   return 0;
 }
 
+
+int TEST_NCPU = 3;
+
+int print_lock_fd[2];
+
+void acquire_print_lock() {
+  char token;
+  read(print_lock_fd[0], &token, 1);
+}
+
+void release_print_lock() {
+  write(print_lock_fd[1], "x", 1);
+}
+
+void delay_ticks(int limit) {
+  for(volatile int i = 0; i < limit; i++);
+}
+
+void spin_and_print_limit(char *msg, int limit) {
+  for(int i = 0; i < limit; i++) {
+    for(volatile int j = 0; j < 15000000; j++); 
+    
+    acquire_print_lock();
+    
+    printf(" cpu : %d / [PID %d] %s execution count: %d, virrun : %d\n", getcpuid(), getpid(), msg, i + 1, getvirrun());
+    
+    release_print_lock();
+  }
+}
+
+
+int cfs_sleep_test(char *s) {
+  pipe(print_lock_fd);
+  write(print_lock_fd[1], "x", 1); 
+
+  acquire_print_lock();
+  printf("\n==================================================\n");
+  printf(" CFS Scheduler Multi-Core Staggered & Inheritance Test \n");
+  printf("==================================================\n\n");
+  release_print_lock();
+
+  int pipe_h_start[2], pipe_m_start[2], pipe_l_start[2];
+  int pipe_h_sleep[2];
+  
+  pipe(pipe_h_start); pipe(pipe_m_start); pipe(pipe_l_start);
+  pipe(pipe_h_sleep);
+
+  char wakeup_sig[TEST_NCPU];
+  for(int i = 0; i < TEST_NCPU; i++) {
+    wakeup_sig[i] = 'x';
+  }
+
+  // 1. Background Workload Generation
+  int pid_bg[TEST_NCPU];
+  for(int i = 0; i < TEST_NCPU; i++) {
+    if((pid_bg[i] = fork()) == 0) {
+      set_nice(0);
+      while(1) { volatile int dummy = 0; dummy++; }
+    }
+  }
+
+  // 2. High Priority Process Group (nice = -3)
+  for(int i = 0; i < TEST_NCPU; i++) {
+    if(fork() == 0) {
+      set_nice(-3);
+      char c; 
+      read(pipe_h_start[0], &c, 1);
+      
+      acquire_print_lock();
+      printf(" [PID %d] Executing nice = -3 (Initial Phase, 8 times)\n", getpid());
+      release_print_lock();
+      
+      spin_and_print_limit("(nice=-3)", 8);
+      
+      acquire_print_lock();
+      printf(" [PID %d] nice = -3 process entering SLEEP state\n", getpid());
+      release_print_lock();
+      
+      read(pipe_h_sleep[0], &c, 1); 
+      
+      acquire_print_lock();
+      printf(" [PID %d] nice = -3 process WAKEUP (Compensation expected, 20 times)\n", getpid());
+      release_print_lock();
+      
+      spin_and_print_limit("(nice=-3)", 20); 
+      exit(0);
+    }
+  }
+
+  // 3. Mid Priority Process Group (nice = 0) & Fork Inheritance
+  for(int i = 0; i < TEST_NCPU; i++) {
+    if(fork() == 0) {
+      set_nice(0);
+      char c; 
+      read(pipe_m_start[0], &c, 1);
+
+      acquire_print_lock();
+      printf(" [PID %d] Executing nice = 0 (3 times)\n", getpid());
+      release_print_lock();
+      
+      spin_and_print_limit("(nice= 0)", 3);
+      
+      acquire_print_lock();
+      printf(" [PID %d] nice = 0 process FORK and set nice as -2 (Child inherits vruntime)\n", getpid());
+      release_print_lock();
+      
+      // Child Process (nice = -2)
+      if(fork() == 0) {
+        set_nice(-2);
+        
+        acquire_print_lock();
+        printf(" [PID %d] Executing child nice = -2 (25 times)\n", getpid());
+        release_print_lock();
+        
+        spin_and_print_limit("nice=-2", 25); 
+        exit(0);
+      }
+      
+      spin_and_print_limit("nice= 0", 12);
+      wait(0); 
+      exit(0);
+    }
+  }
+
+  // 4. Low Priority Process Group (nice = 2)
+  for(int i = 0; i < TEST_NCPU; i++) {
+    if(fork() == 0) {
+      set_nice(2);
+      char c; 
+      read(pipe_l_start[0], &c, 1);
+      
+      acquire_print_lock();
+      printf(" [PID %d] Executing nice = 2 (6 times)\n", getpid());
+      release_print_lock();
+      
+      spin_and_print_limit("(nice= 2)", 6);
+      exit(0);
+    }
+  }
+
+  delay_ticks(50000000); 
+
+  acquire_print_lock();
+  printf("\n[Kernel Event] Waking up nice = -3 process group\n");
+  release_print_lock();
+  write(pipe_h_start[1], wakeup_sig, TEST_NCPU);
+  
+  delay_ticks(200000000); 
+
+  acquire_print_lock();
+  printf("\n[Kernel Event] Waking up nice = 0 process group (Staggered Wakeup)\n");
+  release_print_lock();
+  write(pipe_m_start[1], wakeup_sig, TEST_NCPU);
+  
+  delay_ticks(150000000); 
+
+  acquire_print_lock();
+  printf("\n[Kernel Event] Waking up nice = 2 process group (Staggered Wakeup)\n");
+  release_print_lock();
+  write(pipe_l_start[1], wakeup_sig, TEST_NCPU);
+  
+  delay_ticks(400000000); 
+
+  acquire_print_lock();
+  printf("\n[Kernel Event] Waking up sleeping nice = -3 process group (Wakeup Compensation)\n");
+  release_print_lock();
+  write(pipe_h_sleep[1], wakeup_sig, TEST_NCPU); 
+
+  // 3 Process Groups * TEST_NCPU = Total 3 * TEST_NCPU parent processes to reap
+  for(int i = 0; i < TEST_NCPU * 3; i++) {
+    wait(0);
+  }
+  
+  // Terminate and reap background workloads
+  for(int i = 0; i < TEST_NCPU; i++) {
+    kill(pid_bg[i]); 
+    wait(0);
+  }
+
+  close(pipe_h_start[0]); close(pipe_h_start[1]);
+  close(pipe_m_start[0]); close(pipe_m_start[1]);
+  close(pipe_l_start[0]); close(pipe_l_start[1]);
+  close(pipe_h_sleep[0]); close(pipe_h_sleep[1]);
+  
+  close(print_lock_fd[0]);
+  close(print_lock_fd[1]);
+
+  printf("\n==================================================\n");
+  printf(" CFS Multi-Core Test Finished \n");
+  printf("==================================================\n");
+  return 0;
+}
+
+int cfs_sleep_test_(char *s) {
+  printf("\n==================================================\n");
+  printf(" Test start here \n");
+  printf("==================================================\n\n");
+
+  int pipe_h_start[2], pipe_m_start[2], pipe_l_start[2];
+  int pipe_h_sleep[2];
+  
+  pipe(pipe_h_start); pipe(pipe_m_start); pipe(pipe_l_start);
+  pipe(pipe_h_sleep);
+
+  // warm it up
+  int pid_bg;
+  if((pid_bg = fork()) == 0) {
+    set_nice(0);
+    while(1) { volatile int dummy = 0; dummy++; }
+  }
+
+  // nice = -3 process
+  if(fork() == 0) {
+    set_nice(-3);
+    char c; 
+    read(pipe_h_start[0], &c, 1);
+    printf(" print for nice = -3, 8 times \n");
+    spin_and_print_limit("(nice=-3)", 8);
+    
+    printf("\n nice = -3 process  sleep here \n\n");
+    read(pipe_h_sleep[0], &c, 1); 
+    
+    printf(" print for nice = -3, 20 times \n");
+    spin_and_print_limit("(nice=-3)", 20); 
+    exit(0);
+  }
+
+  // nice = 0 process
+  if(fork() == 0) {
+    set_nice(0);
+    char c; read(pipe_m_start[0], &c, 1);
+
+    // give some times for nice = 0 process
+    printf(" print for nice = 0, 3 times \n");
+    spin_and_print_limit("(nice= 0)", 3);
+    
+    printf("\n  nice = 0 process fork here but its child set to nice = -2 \n\n");
+    
+    if(fork() == 0) {
+      set_nice(-2);
+      printf(" print for nice = -2, 25 times \n");
+      spin_and_print_limit("nice=-2", 25); 
+      exit(0);
+    }
+    
+    spin_and_print_limit("nice= 0", 12);
+    wait(0); 
+    exit(0);
+  }
+
+  if(fork() == 0) {
+    set_nice(2);
+    char c; read(pipe_l_start[0], &c, 1);
+    spin_and_print_limit("(nice= 2)", 6);
+    exit(0);
+  }
+  delay_ticks(50000000); 
+
+  printf("nice = -3 process waked very first \n");
+  write(pipe_h_start[1], "x", 1);
+  delay_ticks(200000000); 
+
+  printf("Then nice = 0 process waked\n");
+  write(pipe_m_start[1], "x", 1);
+  delay_ticks(150000000); 
+
+  printf("Then nice = 2 process waked\n");
+  write(pipe_l_start[1], "x", 1);
+  delay_ticks(400000000); 
+
+  printf("Then nice = -3 process waked again\n");
+  write(pipe_h_sleep[1], "x", 1); 
+
+  wait(0); wait(0); wait(0);
+  kill(pid_bg); 
+  wait(0);
+
+  close(pipe_h_start[0]); close(pipe_h_start[1]);
+  close(pipe_m_start[0]); close(pipe_m_start[1]);
+  close(pipe_l_start[0]); close(pipe_l_start[1]);
+  close(pipe_h_sleep[0]); close(pipe_h_sleep[1]);
+  
+  printf("\n==================================================\n");
+  printf("Test Finished \n");
+  printf("==================================================\n");
+  return 0;
+}
+
 int count_work(int ticks_duration) {
   int start = uptime();
   int count = 0;
-    while (uptime() - start < ticks_duration) {
-      count++;
-    }
-  return count;
+  while (uptime() - start < ticks_duration) {
+    count++;
+  }
+  return count / 50; 
 }
 
 // Test 1: Same nice value → similar CPU share
 void test_equal_nice(void) {
   int duration = 500; // ticks
-  int pid1, pid2, pid3;
-  int p[3][2]; // pipes to send counter values back
+  int p_groupA[2], p_groupB[2];
 
   printf("=== Test 1: Equal nice (all nice=0) ===\n");
+  printf(" 6 processes total on 3 CPUs\n");
 
-  pipe(p[0]);
-  pipe(p[1]);
-  pipe(p[2]);
+  pipe(p_groupA);
+  pipe(p_groupB);
 
-  pid1 = fork();
-  if (pid1 == 0) {
-  close(p[0][0]);
-  int cnt = count_work(duration);
-  write(p[0][1], (char *)&cnt, sizeof(cnt));
-  close(p[0][1]);
-  exit(0);
+  for (int i = 0; i < 3; i++) {
+    if (fork() == 0) {
+      close(p_groupA[0]); close(p_groupB[0]); close(p_groupB[1]);
+      set_nice(0);
+      int cnt = count_work(duration);
+      write(p_groupA[1], &cnt, sizeof(cnt));
+      close(p_groupA[1]);
+      exit(0);
+    }
   }
 
-  pid2 = fork();
-  if (pid2 == 0) {
-  close(p[1][0]);
-  int cnt = count_work(duration);
-  write(p[1][1], (char *)&cnt, sizeof(cnt));
-  close(p[1][1]);
-  exit(0);
+  for (int i = 0; i < 3; i++) {
+    if (fork() == 0) {
+      close(p_groupB[0]); close(p_groupA[0]); close(p_groupA[1]);
+      set_nice(0);
+      int cnt = count_work(duration);
+      write(p_groupB[1], &cnt, sizeof(cnt));
+      close(p_groupB[1]);
+      exit(0);
+    }
   }
 
-  pid3 = fork();
-  if (pid3 == 0) {
-  close(p[2][0]);
-  int cnt = count_work(duration);
-  write(p[2][1], (char *)&cnt, sizeof(cnt));
-  close(p[2][1]);
-  exit(0);
-  }
-
-  int c1, c2, c3;
-  close(p[0][1]);
-  close(p[1][1]);
-  close(p[2][1]);
+  close(p_groupA[1]);
+  close(p_groupB[1]);
 
   int status;
-  wait(&status);
-  wait(&status);
-  wait(&status);
-
-  read(p[0][0], (char *)&c1, sizeof(c1));
-  read(p[1][0], (char *)&c2, sizeof(c2));
-  read(p[2][0], (char *)&c3, sizeof(c3));
-
-  close(p[0][0]);
-  close(p[1][0]);
-  close(p[2][0]);
-
-  printf(" Process 1 (nice=0): count = %d\n", c1);
-  printf(" Process 2 (nice=0): count = %d\n", c2);
-  printf(" Process 3 (nice=0): count = %d\n", c3);
-
-  // Print ratios with 2 decimal places
-  if (c2 > 0) {
-  int r12 = c1 * 100 / c2;
-  printf(" Ratio P1/P2: %d.%d%d\n", r12 / 100, (r12 % 100) / 10, r12 % 10);
+  for (int i = 0; i < 6; i++) {
+    wait(&status);
   }
-  if (c3 > 0) {
-  int r13 = c1 * 100 / c3;
-  printf(" Ratio P1/P3: %d.%d%d\n", r13 / 100, (r13 % 100) / 10, r13 % 10);
+
+  int cnt, total_A = 0, total_B = 0;
+  for (int i = 0; i < 3; i++) {
+    read(p_groupA[0], &cnt, sizeof(cnt));
+    total_A += cnt;
   }
-  printf(" Expected: ratios close to 1.00\n\n");
+  for (int i = 0; i < 3; i++) {
+    read(p_groupB[0], &cnt, sizeof(cnt));
+    total_B += cnt;
+  }
+  close(p_groupA[0]); close(p_groupB[0]);
+
+  int avg_A = total_A / 3;
+  int avg_B = total_B / 3;
+
+  printf(" Group A (nice=0) avg count: %d\n", avg_A);
+  printf(" Group B (nice=0) avg count: %d\n", avg_B);
+
+  if (avg_B > 0) {
+    int ratio = avg_A * 100 / avg_B;
+    printf(" Ratio (Group A / Group B): %d.%d%d\n", ratio / 100, (ratio % 100) / 10, ratio % 10);
+  }
+  printf(" Expected: ~1.00\n\n");
 }
 
 // Test 2: Different nice values → CPU share proportional to weight
@@ -2879,48 +3159,60 @@ void test_different_nice(void) {
 
   printf("=== Test 2: Different nice (-3 vs 2) ===\n");
   printf(" nice=-3 weight=1, nice=2 weight=32\n");
-  printf(" Expected ratio: nice=-3 gets ~32x more CPU\n");
+  printf(" 6 processes total (3 of nice=-3, 3 of nice=2) on 3 CPUs\n");
 
-  pipe(p_low);
-  pipe(p_high);
+  pipe(p_low); 
+  pipe(p_high); 
 
-  int pid1 = fork();
-  if (pid1 == 0) {
-  close(p_low[0]);
-  set_nice(-3); // lowest nice = most CPU
-  int cnt = count_work(duration);
-  write(p_low[1], (char *)&cnt, sizeof(cnt));
+  for (int i = 0; i < 3; i++) {
+    if (fork() == 0) {
+      close(p_low[0]); close(p_high[0]); close(p_high[1]);
+      set_nice(-3); 
+      int cnt = count_work(duration);
+      write(p_low[1], &cnt, sizeof(cnt));
+      close(p_low[1]);
+      exit(0);
+    }
+  }
+
+  for (int i = 0; i < 3; i++) {
+    if (fork() == 0) {
+      close(p_high[0]); close(p_low[0]); close(p_low[1]);
+      set_nice(2); 
+      int cnt = count_work(duration);
+      write(p_high[1], &cnt, sizeof(cnt));
+      close(p_high[1]);
+      exit(0);
+    }
+  }
+
   close(p_low[1]);
-  exit(0);
-  }
-
-  int pid2 = fork();
-  if (pid2 == 0) {
-  close(p_high[0]);
-  set_nice(2); // highest nice = least CPU
-  int cnt = count_work(duration);
-  write(p_high[1], (char *)&cnt, sizeof(cnt));
   close(p_high[1]);
-  exit(0);
-  }
 
   int status;
-  wait(&status);
-  wait(&status);
+  for (int i = 0; i < 6; i++) {
+    wait(&status);
+  }
 
-  int c_low, c_high;
-  close(p_low[1]);
-  close(p_high[1]);
-  read(p_low[0], (char *)&c_low, sizeof(c_low));
-  read(p_high[0], (char *)&c_high, sizeof(c_high));
-  close(p_low[0]);
-  close(p_high[0]);
+  int cnt, total_low = 0, total_high = 0;
+  for (int i = 0; i < 3; i++) {
+    read(p_low[0], &cnt, sizeof(cnt));
+    total_low += cnt;
+  }
+  for (int i = 0; i < 3; i++) {
+    read(p_high[0], &cnt, sizeof(cnt));
+    total_high += cnt;
+  }
+  close(p_low[0]); close(p_high[0]);
 
-  printf(" nice=-3 count: %d\n", c_low);
-  printf(" nice= 2 count: %d\n", c_high);
-  if (c_high > 0) {
-  int ratio = c_low * 100 / c_high;
-  printf(" Ratio (nice=-3 / nice=2): %d.%d%d\n", ratio / 100, (ratio % 100) / 10, ratio % 10);
+  int avg_low = total_low / 3;
+  int avg_high = total_high / 3;
+
+  printf(" nice=-3 avg count: %d\n", avg_low);
+  printf(" nice= 2 avg count: %d\n", avg_high);
+  if (avg_high > 0) {
+    int ratio = avg_low * 100 / avg_high;
+    printf(" Ratio (nice=-3 / nice=2): %d.%d%d\n", ratio / 100, (ratio % 100) / 10, ratio % 10);
   }
   printf(" Expected: ~32.00\n\n");
 }
@@ -2932,48 +3224,59 @@ void test_adjacent_nice(void) {
 
   printf("=== Test 3: Adjacent nice (0 vs 1) ===\n");
   printf(" nice=0 weight=8, nice=1 weight=16\n");
-  printf(" Expected: nice=0 gets ~2x more CPU than nice=1\n");
+  printf(" 6 processes total (3 of nice=0, 3 of nice=1) on 3 CPUs\n");
 
   pipe(p_a);
   pipe(p_b);
 
-  int pid1 = fork();
-  if (pid1 == 0) {
-  close(p_a[0]);
-  set_nice(0);
-  int cnt = count_work(duration);
-  write(p_a[1], (char *)&cnt, sizeof(cnt));
-  close(p_a[1]);
-  exit(0);
+  for (int i = 0; i < 3; i++) {
+    if (fork() == 0) {
+      close(p_a[0]); close(p_b[0]); close(p_b[1]);
+      set_nice(0);
+      int cnt = count_work(duration);
+      write(p_a[1], &cnt, sizeof(cnt));
+      close(p_a[1]);
+      exit(0);
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    if (fork() == 0) {
+      close(p_b[0]); close(p_a[0]); close(p_a[1]);
+      set_nice(1);
+      int cnt = count_work(duration);
+      write(p_b[1], &cnt, sizeof(cnt));
+      close(p_b[1]);
+      exit(0);
+    }
   }
 
-  int pid2 = fork();
-  if (pid2 == 0) {
-  close(p_b[0]);
-  set_nice(1);
-  int cnt = count_work(duration);
-  write(p_b[1], (char *)&cnt, sizeof(cnt));
+  close(p_a[1]);
   close(p_b[1]);
-  exit(0);
-  }
 
   int status;
-  wait(&status);
-  wait(&status);
+  for (int i = 0; i < 6; i++) {
+    wait(&status);
+  }
 
-  int c_a, c_b;
-  close(p_a[1]);
-  close(p_b[1]);
-  read(p_a[0], (char *)&c_a, sizeof(c_a));
-  read(p_b[0], (char *)&c_b, sizeof(c_b));
-  close(p_a[0]);
-  close(p_b[0]);
+  int cnt, total_a = 0, total_b = 0;
+  for (int i = 0; i < 3; i++) {
+    read(p_a[0], &cnt, sizeof(cnt));
+    total_a += cnt;
+  }
+  for (int i = 0; i < 3; i++) {
+    read(p_b[0], &cnt, sizeof(cnt));
+    total_b += cnt;
+  }
+  close(p_a[0]); close(p_b[0]);
 
-  printf(" nice=0 count: %d\n", c_a);
-  printf(" nice=1 count: %d\n", c_b);
-  if (c_b > 0) {
-  int ratio = c_a * 100 / c_b;
-  printf(" Ratio (nice=0 / nice=1): %d.%d%d\n", ratio / 100, (ratio % 100) / 10, ratio % 10);
+  int avg_a = total_a / 3;
+  int avg_b = total_b / 3;
+
+  printf(" nice=0 avg count: %d\n", avg_a);
+  printf(" nice=1 avg count: %d\n", avg_b);
+  if (avg_b > 0) {
+    int ratio = avg_a * 100 / avg_b;
+    printf(" Ratio (nice=0 / nice=1): %d.%d%d\n", ratio / 100, (ratio % 100) / 10, ratio % 10);
   }
   printf(" Expected: ~2.00\n\n");
 }
@@ -2986,6 +3289,7 @@ int cfstest(char *s) {
   printf("===== CFS Test Complete =====\n");
   return 0;
 }
+
 
 struct test {
   int (*f)(char *);
@@ -3056,6 +3360,7 @@ struct test {
   {lazy_copy, "lazy_copy"},
   {lazy_sbrk, "lazy_sbrk"},
   {cfstest, "cfstest"},
+  {cfs_sleep_test, "cfs_sleep_test"},
 
   { 0, 0},
 };

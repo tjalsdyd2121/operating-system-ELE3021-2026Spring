@@ -8,6 +8,14 @@
 #include "vm.h"
 
 uint64
+sys_getcpuid(void){
+  return cpuid();
+}
+uint64
+sys_getvirrun(void){
+  return getvirrun();
+}
+uint64
 sys_set_nice(void){
   int n;
   argint(0, &n);

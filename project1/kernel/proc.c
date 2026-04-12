@@ -852,3 +852,10 @@ set_nice(int nice)
   }
   return 0;
 }
+
+int
+getvirrun(void)
+{
+  struct proc* p = myproc();
+  return p->virrun;
+}
