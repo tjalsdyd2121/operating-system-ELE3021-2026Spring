@@ -474,7 +474,6 @@ scheduler(void)
   // 시간 재야함. ticks 가 얼마나 흘렀는가
   uint64 tick_prev;
   uint64 tick;
-
   c->proc = 0;
   for(;;){
     // The most recent process to run may have had interrupts
@@ -514,14 +513,14 @@ scheduler(void)
         // sched로 넘어가서 p 에 대해서 접근해야하기 때문에; sched panic
         p->state = RUNNING;
         tick_prev = ticks;
-        // 시간 재기 시작해야함. 현재는 schduler가 할당하기 직전
+        // 시각 재기 시작해야함. 현재는 schduler가 할당하기 직전
         c->proc = p;
         swtch(&c->context, &p->context);
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
         // 이제 한 tick 지나고 다시 돌아왔음. 
-        // -> 현재 시각 확인 -> 시간 측정
+        // -> 현재 시각 확인 -> 시각 측정
         tick = ticks - tick_prev;
         // as lab05, 1 tick -> 100ms 라고 가정,
         // virrun 의 단위는 0.1 ms라 가정.
@@ -689,6 +688,7 @@ sleep(void *chan, struct spinlock *lk)
 
 // Wake up all processes sleeping on channel chan.
 // Caller should hold the condition lock.
+// 222
 void
 wakeup(void *chan)
 {
@@ -704,17 +704,46 @@ wakeup(void *chan)
         p->state = RUNNABLE;
         // lock 관련 문제 때문에 그냥 tree에서 나온 애들은 모두 runnable하다고 가정.
         // 애초에 runnable이 아닐 수가 없긴하다
+        struct cpu *c;
+        struct proc *other_proc;
+        int min = 0;
+        // for(p = proc; p < &proc[NPROC]; p++)
         finder = rb_first(proctree.root);
+        // finder가 0이 아니라면, 현재 runnable한게 있다.
         if(finder != 0){
           // 가장 좋은 값으로 넣어주기
           p->virrun = finder->key;
         }
-        // 근데 finder가 0이라면? tree 가 비어있다
-        // -> runnable 한 프로세스가 하나도 없다
-        // 형평성 문제가 없으니 그냥 기존 값 그대로 유지
+        else {
+          // 명세 수정... 만일 runnable한 프로세스가 하나도 없다면...
+          for(c = cpus; c < &cpus[NCPU]; c++){
+            // 존재하는 모든 cpu에 대해서 순회
+            // 나 빼고.
+            if(c != mycpu() && c->proc != 0){
+              // 프로세스 값 읽어야하니까 일단 락 잡기.
+              other_proc = c->proc;
+              acquire(&other_proc->lock);
+              // 다른 cpu가 잡고있는 프로세스가 있다면
+              if(other_proc->state != RUNNING){
+                panic("CPU taking non RUNNING process.");
+              }
+              // 최소값인지 확인하고 맞으면 업데이트
+              if(other_proc->virrun > min){
+                min = other_proc->virrun;
+              }
+              release(&other_proc->lock);
+            }
+          } 
+          // 다 순회했는데 min이 그대로 0이다? -> 다른 cpu도 잡고있는게 하나도 없다.
+          // 0으로 설정.
+          if(min == 0){
+            p->virrun = 0;
+          }    
+        }
         p->node.key = p->virrun;
+        // 트리 내에서 발
         // runnable이니 다시 tree 로 복귀
-        rb_insert(&proctree, &p->node);        
+        rb_insert(&proctree, &p->node);
       }
       release(&proctree_lock);
       release(&p->lock);
@@ -736,19 +765,47 @@ kkill(int pid)
     if(p->pid == pid){
       p->killed = 1;
       if(p->state == SLEEPING){
-        // Wake process from sleep().
-        // 지연죽임... 강제로 죽이면 프로그램 폭발할수도 있으니까라고 한다
-        // wakeup처럼 똑같이 해줌
         p->state = RUNNABLE;
+        // lock 관련 문제 때문에 그냥 tree에서 나온 애들은 모두 runnable하다고 가정.
+        // 애초에 runnable이 아닐 수가 없긴하다
+        struct cpu *c;
+        struct proc *other_proc;
+        int min = 0;
+        // for(p = proc; p < &proc[NPROC]; p++)
         finder = rb_first(proctree.root);
+        // finder가 0이 아니라면, 현재 runnable한게 있다.
         if(finder != 0){
           // 가장 좋은 값으로 넣어주기
           p->virrun = finder->key;
         }
-        // 근데 finder가 0이라면? tree 가 비어있다
-        // -> runnable 한 프로세스가 하나도 없다
-        // 형평성 문제가 없으니 그냥 기존 값 그대로 유지
+        else {
+          // 명세 수정... 만일 runnable한 프로세스가 하나도 없다면...
+          for(c = cpus; c < &cpus[NCPU]; c++){
+            // 존재하는 모든 cpu에 대해서 순회
+            // 나 빼고.
+            if(c != mycpu() && c->proc != 0){
+              // 프로세스 값 읽어야하니까 일단 락 잡기.
+              other_proc = c->proc;
+              acquire(&other_proc->lock);
+              // 다른 cpu가 잡고있는 프로세스가 있다면
+              if(other_proc->state != RUNNING){
+                panic("CPU taking non RUNNING process.");
+              }
+              // 최소값인지 확인하고 맞으면 업데이트
+              if(other_proc->virrun > min){
+                min = other_proc->virrun;
+              }
+              release(&other_proc->lock);
+            }
+          } 
+          // 다 순회했는데 min이 그대로 0이다? -> 다른 cpu도 잡고있는게 하나도 없다.
+          // 0으로 설정.
+          if(min == 0){
+            p->virrun = 0;
+          }    
+        }
         p->node.key = p->virrun;
+        // 트리 내에서 발
         // runnable이니 다시 tree 로 복귀
         rb_insert(&proctree, &p->node);
       }
