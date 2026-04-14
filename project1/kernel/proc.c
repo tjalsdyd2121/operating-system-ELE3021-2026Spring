@@ -719,26 +719,21 @@ wakeup(void *chan)
           for(c = cpus; c < &cpus[NCPU]; c++){
             // 존재하는 모든 cpu에 대해서 순회
             // 나 빼고.
-            if(c != mycpu() && c->proc != 0){
+            //printf("cpu : %d \n", cpuid());
+            if((c != mycpu()) && (c->proc != 0) ){
               // 프로세스 값 읽어야하니까 일단 락 잡기.
               other_proc = c->proc;
               acquire(&other_proc->lock);
-              // 다른 cpu가 잡고있는 프로세스가 있다면
-              if(other_proc->state != RUNNING){
-                panic("CPU taking non RUNNING process.");
-              }
-              // 최소값인지 확인하고 맞으면 업데이트
-              if(other_proc->virrun > min){
+              // RUNNING 이고, 최소값인지 확인하고 맞으면 업데이트
+              if(other_proc->state == RUNNING && other_proc->virrun > min){
                 min = other_proc->virrun;
               }
               release(&other_proc->lock);
             }
           } 
           // 다 순회했는데 min이 그대로 0이다? -> 다른 cpu도 잡고있는게 하나도 없다.
-          // 0으로 설정.
-          if(min == 0){
-            p->virrun = 0;
-          }    
+          // 는 그냥 min이 0이니까 이렇게 설정하면 되네;
+          p->virrun = min;
         }
         p->node.key = p->virrun;
         // 트리 내에서 발
@@ -783,16 +778,13 @@ kkill(int pid)
           for(c = cpus; c < &cpus[NCPU]; c++){
             // 존재하는 모든 cpu에 대해서 순회
             // 나 빼고.
-            if(c != mycpu() && c->proc != 0){
+            //printf("cpu : %d \n", cpuid());
+            if((c != mycpu()) && (c->proc != 0) ){
               // 프로세스 값 읽어야하니까 일단 락 잡기.
               other_proc = c->proc;
               acquire(&other_proc->lock);
-              // 다른 cpu가 잡고있는 프로세스가 있다면
-              if(other_proc->state != RUNNING){
-                panic("CPU taking non RUNNING process.");
-              }
-              // 최소값인지 확인하고 맞으면 업데이트
-              if(other_proc->virrun > min){
+              // RUNNING 이고, 최소값인지 확인하고 맞으면 업데이트
+              if(other_proc->state == RUNNING && other_proc->virrun > min){
                 min = other_proc->virrun;
               }
               release(&other_proc->lock);

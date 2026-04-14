@@ -2978,12 +2978,154 @@ void test_adjacent_nice(void) {
   printf(" Expected: ~2.00\n\n");
 }
 
-int cfstest(char *s) {
-  printf("\n===== CFS Scheduler Test =====\n\n");
-  test_equal_nice();
-  test_different_nice();
-  test_adjacent_nice();
-  printf("===== CFS Test Complete =====\n");
+// int cfstest(char *s) {
+//   printf("\n===== CFS Scheduler Test =====\n\n");
+//   test_equal_nice();
+//   test_different_nice();
+//   test_adjacent_nice();
+//   printf("===== CFS Test Complete =====\n");
+//   return 0;
+// }
+
+void work(int target_ticks, char who) {
+  int start = uptime();
+  printf("%c", who);
+  while (uptime() - start < target_ticks) {}
+}
+
+void print_header(char *title) {
+  printf("\n===================================================================\n");
+  printf(" TEST: %s\n", title);
+  printf("===================================================================\n");
+}
+
+int cfstest(char* s) {
+  int pid1, pid2;
+
+  printf("\n[CFS Scheduler Test]\n");
+  
+  // ---------------------------------------------------------
+  // 1. set_nice() 리턴값 검증
+  // ---------------------------------------------------------
+  print_header("1. Validate return value of set_nice system call");
+  printf("[EXPECT] allows [-3, 2] and returns 1 on fail.\n\n");
+  
+  int test_vals[]  = {-4, -3, -2, -1, 0, 1, 2, 3};
+  int expect_ret[] = {1, 0, 0, 0, 0, 0, 0, 1}; 
+
+  for(int i = 0; i < sizeof(test_vals)/sizeof(int); i++) {
+    int res = set_nice(test_vals[i]);
+    printf("set_nice(%d) -> Result: %d (Expected: %d) : ", test_vals[i], res, expect_ret[i]);
+    if (res == expect_ret[i]) printf("PASS\n");
+    else { printf("FAIL\n"); exit(1); }
+  }
+  set_nice(0);
+
+  
+  // ---------------------------------------------------------
+  // 2. Wakeup할 때 minimum vruntime으로 설정하는지 테스트
+  // ---------------------------------------------------------
+  print_header("2. Wakeup Test (CPUS=1)");
+  printf("[EXPECT] After child wakes up, P and C should interleave evenly.\n\n");
+  pid1 = fork();
+  if (pid1 == 0) {
+    pause(15); // pause child
+    for(int i = 0; i < 15; i++) work(1, 'C');
+    exit(0);
+  } else {
+    for(int i = 0; i < 30; i++) work(1, 'P');
+    wait(0);
+  }
+  printf("\n\n");
+  set_nice(0);
+
+  // ---------------------------------------------------------
+  // 3. Fork 시 Nice & Vruntime 상속 검증
+  // ---------------------------------------------------------
+  print_header("3. Nice value Fork Inheritance (CPUS=1)");
+  printf("[EXPECT] P and C should interleave evenly (e.g., PPCPCPCP...).\n\n");
+
+  set_nice(-2);
+  work(5, 'P'); // 부모가 5틱 동안 먼저 일해서 vruntime 증가
+
+  pid1 = fork();
+  if (pid1 == 0) {
+    for(int i = 0; i < 20; i++) work(1, 'C');
+    exit(0);
+  } else {
+    for(int i = 0; i < 20; i++) work(1, 'P');
+    wait(0);
+  }
+  printf("\n\n");
+  set_nice(0); 
+
+  // ---------------------------------------------------------
+  // 4. Nice 값대로 vruntime이 증가하는지 검증
+  // ---------------------------------------------------------
+  print_header("4. Nice value CPU Share (CPUS=1)");
+  printf("[EXPECT] H 16 times, L 1 time, H 16 times ...\n\n");
+
+  pid1 = fork();
+  if (pid1 == 0) {
+    set_nice(2); 
+    for(int i = 0; i < 10; i++) work(1, 'L');
+    exit(0);
+  }
+  
+  pid2 = fork();  
+  if (pid2 == 0) {
+    set_nice(-2); 
+    for(int i = 0; i < 60; i++) work(1, 'H');
+    exit(0);
+  }
+  
+  wait(0); wait(0);
+  printf("\n\n");
+  set_nice(0); 
+
+  // ---------------------------------------------------------
+  // 5. 멀티프로세스 데드락 발생 여부 검증
+  // ---------------------------------------------------------
+  print_header("5. Check for deadlocks in Multiprocessor environment");
+  printf("[EXPECT] No deadlocks occur & Process ends in A, B, C, D, E, F order or similar.\n\n");
+
+  int pids[6];
+  
+  int nice_vals[6] = {-3, -2, -1, 0, 1, 2};
+  
+  char labels[6] = {'a', 'b', 'c', 'd', 'e', 'f'}; 
+  printf("[a: -3] [b: -2] [c: -1] [d: 0] [e: 1] [f: 2]\n\n");
+
+  for(int i = 0; i < 6; i++) {
+      pids[i] = fork();
+      
+      if (pids[i] == 0) {
+          if (set_nice(nice_vals[i]) != 0) {
+              printf("\n[!] Fail to set nice for %c\n", labels[i]);
+              exit(0);
+          }
+
+          for(int j = 0; j < 100; j++) {
+            if (j == 99) {
+              printf("%c", labels[i] + 'A' - 'a');
+            } else {
+              work(1, labels[i]);
+            }
+          }
+          
+          exit(0);
+      }
+  }
+
+  for(int i = 0; i < 6; i++) {
+      wait(0);
+  }
+  printf("\n\n");
+
+  printf("=================================================\n");
+  printf(" ALL TESTS COMPLETED.\n");
+  printf("=================================================\n");
+  
   return 0;
 }
 
