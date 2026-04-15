@@ -716,11 +716,12 @@ wakeup(void *chan)
         }
         else {
           // 명세 수정... 만일 runnable한 프로세스가 하나도 없다면...
+          // 명세 재수정...
           for(c = cpus; c < &cpus[NCPU]; c++){
             // 존재하는 모든 cpu에 대해서 순회
-            // 나 빼고.
+            // 나 빼고. 를 빼고 ㅋㅋㅋ
             //printf("cpu : %d \n", cpuid());
-            if((c != mycpu()) && (c->proc != 0) ){
+            if((c->proc != 0)){
               // 프로세스 값 읽어야하니까 일단 락 잡기.
               other_proc = c->proc;
               acquire(&other_proc->lock);
