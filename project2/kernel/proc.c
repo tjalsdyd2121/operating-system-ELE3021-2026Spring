@@ -125,7 +125,8 @@ mm_alloc(void)
 void
 mm_get(struct mm_struct *mm)
 {
-  (void)mm;
+  //(void)mm;
+  mm->refcount++;
 }
 
 // thread 그룹 내에서, 기존 thread 가 죽을 때 호출 될듯
@@ -326,6 +327,7 @@ growproc(int n)
   return 0;
 }
 
+// lab11 의 sigalarm과 비슷하다! 어떠한 함수를 넘겨받아서 kernel에서 실행한다는 관점에서...
 int
 kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
 {
@@ -341,30 +343,49 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     // TODO !!
 
     // 공유되는 것들?
-    // mm 은 공유되고, 즉 같은 mm이라 함은 
-    // leader thread의 mm 을 찾으면 될듯 
-
+    // mm의 내용 자체는 공유된다.
+    // 즉 leader thread의 mm을 가르키게 하면 되겠다.
+    np->mm = p->group_leader->mm;
+    mm_get(np->mm);
     // 공통/일반적인 것들
     // tgid -> thread group id
     // * group_leader
+    // 지금은 thread path임.
+    np->tgid = p->group_leader->pid;
+    np->group_leader = p->group_leader;
     
     // 공유 되지 않는 것들 ?
     // 이론적으로는 stack 과 register를 각각 가진다...
+    // 명세엔 kstack, trapframe, context, mm pointer라고 나옴.
 
     // 1. tf_va
     // 그중 register는 당연히 trapframe 내에 보유 중이겠다.
     // 고로 trapframe은 역시 분리되어야한다. 
     // by find_free_tf_va() !! 
+    if ((np->tf_va = find_free_tf_va(np->mm->pagetable)) == 0)
+      goto fail;
+    // trapframe slot 찾아주기
+    if (mappages(p->mm->pagetable, np->tf_va, PGSIZE, (uint64)(np->trapframe), PTE_R | PTE_W) < 0)
+      goto fail;
+    // va pa 로 매핑 해주기.
 
     // 2. *ustack
     // 당연히 달라야 하는데, ustack 에 대한 정보가 아직 별로 없다...
+    // 변수 타입에 잠깐 혼동이 왔었는데, 이거 그냥 곧이 곧대로 넣어줘도 된다.
+    np->ustack = (void *)stack;
 
-
-
+    // 3. 그 외 
+    // kernel에서 thread가 만들어지고 나서, user mode 로 복귀할것이다..
+    // np의 trapframe을 만들어주었으니, 여기에 user로 복귀했을 때 어디로 가야할 지를 적어주면 되겠다
+    np->trapframe->epc = fn;
+    np->trapframe->a0 = arg;
+    // n_pages 짜리 stack 공간을 thread_create 에서 할당을 해줄테니, 
+    // 그냥 그 위치를 가르키도록 sp를 옮겨주어야한다.
+    np->trapframe->sp = stack + (n_pages * PGSIZE);
     // 애네 그냥 goto fail 로 퉁쳐도 될 거 같은데;
-    freeproc(np);
-    release(&np->lock);
-    return -1;
+    // freeproc(np);
+    // release(&np->lock);
+    // return -1;
 
 
   } else {
