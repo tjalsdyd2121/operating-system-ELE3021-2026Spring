@@ -105,6 +105,7 @@ allocpid()
 
 // fork 될 때, 즉 thread group 의 leader가 태어날 때 호출될 듯.
 // PT까지는 안만들었지만 mm 구조체 만들고, 나 혼자 : refcount = 1 임을 명시.
+// 실제로 kclone 에서 mm_alloc 이후 proc_pagetable 해주는 모습.
 struct mm_struct *
 mm_alloc(void)
 {
@@ -120,6 +121,7 @@ mm_alloc(void)
 
 // TODO
 // thread 그룹 내에서, 새로운 thread 가 태어날 때 호출될듯
+// 즉, kclone 의 thread branch에서! 아직 구현 안했지만, step by step으로..
 void
 mm_get(struct mm_struct *mm)
 {
@@ -133,7 +135,6 @@ mm_put(struct mm_struct *mm)
 {
   //(void)mm;
   mm->refcount--;
-
   if(mm->refcount == 0){
     // TODO : free PT, mm
     proc_freepagetable(mm->pagetable,mm->sz);
@@ -145,8 +146,8 @@ mm_put(struct mm_struct *mm)
 }
 
 // 비어있는 va slot 을 찾는 함수.
-// 언제 호출될까?
-
+// 역시 kclone 의 thread branch에서 호출 될 듯.
+// 
 uint64
 find_free_tf_va(pagetable_t pagetable)
 {
@@ -337,9 +338,35 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
 
   if (flags & CLONE_VM) {
     // === thread path ===
+    // TODO !!
+
+    // 공유되는 것들?
+    // mm 은 공유되고, 즉 같은 mm이라 함은 
+    // leader thread의 mm 을 찾으면 될듯 
+
+    // 공통/일반적인 것들
+    // tgid -> thread group id
+    // * group_leader
+    
+    // 공유 되지 않는 것들 ?
+    // 이론적으로는 stack 과 register를 각각 가진다...
+
+    // 1. tf_va
+    // 그중 register는 당연히 trapframe 내에 보유 중이겠다.
+    // 고로 trapframe은 역시 분리되어야한다. 
+    // by find_free_tf_va() !! 
+
+    // 2. *ustack
+    // 당연히 달라야 하는데, ustack 에 대한 정보가 아직 별로 없다...
+
+
+
+    // 애네 그냥 goto fail 로 퉁쳐도 될 거 같은데;
     freeproc(np);
     release(&np->lock);
     return -1;
+
+
   } else {
     // === fork path ===
     if ((np->mm = mm_alloc()) == 0)
