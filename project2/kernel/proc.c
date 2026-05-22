@@ -126,7 +126,10 @@ void
 mm_get(struct mm_struct *mm)
 {
   //(void)mm;
+  // 이미 구현된 코드를보니 lock을 잡아야한다... 
+  acquire(&mm->lock);
   mm->refcount++;
+  release(&mm->lock);
 }
 
 // thread 그룹 내에서, 기존 thread 가 죽을 때 호출 될듯
@@ -135,6 +138,7 @@ void
 mm_put(struct mm_struct *mm)
 {
   //(void)mm;
+  acquire(&mm->lock);
   mm->refcount--;
   if(mm->refcount == 0){
     // TODO : free PT, mm
@@ -144,15 +148,26 @@ mm_put(struct mm_struct *mm)
     // 애초에 mm은 mm_struct의 주소 값이니까, kfree 내부에서 이 주소가 들어있는 page를 찾아낸다.
     kfree(mm);
   }
+  release(&mm->lock);
 }
 
 // 비어있는 va slot 을 찾는 함수.
 // 역시 kclone 의 thread branch에서 호출 될 듯.
-// 
 uint64
 find_free_tf_va(pagetable_t pagetable)
 {
-  (void)pagetable;
+  // TRAPFRAME - PGSIZE 부터 USERTOP까지 돌면서 확인...
+  // uvmunmap() 로직을 참고...
+  // thread가 순서대로 죽는게 아니라서 하나하나 비었는가를 확인 해야함
+  // 그리고 높은 곳에서 : TRAPFRAME - PGSIZE 부터 아래로 내려가야함.
+  uint64 finder;
+  pte_t *pte;
+  for(finder = TRAPFRAME - PGSIZE; finder >= USERTOP; finder -= PGSIZE){
+    pte = walk(pagetable, finder, 0);
+    // 할당은 kclone에서 해주니까 alloc = 0; 찾기만 하는거임
+    if(pte == 0 || ((*pte & PTE_V) == 0)) return finder;
+    return 0;
+  }
   return 0;
 }
 
@@ -360,7 +375,7 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
 
     // 1. tf_va
     // 그중 register는 당연히 trapframe 내에 보유 중이겠다.
-    // 고로 trapframe은 역시 분리되어야한다. 
+    // 고로 trapframe은 당연히 분리되어야한다. 
     // by find_free_tf_va() !! 
     if ((np->tf_va = find_free_tf_va(np->mm->pagetable)) == 0)
       goto fail;
@@ -372,11 +387,14 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     // 2. *ustack
     // 당연히 달라야 하는데, ustack 에 대한 정보가 아직 별로 없다...
     // 변수 타입에 잠깐 혼동이 왔었는데, 이거 그냥 곧이 곧대로 넣어줘도 된다.
+    // user API 에서 stack 공간을 알아서 만들어 오고 clone()으로 이 함수를 호출하는 것.
     np->ustack = (void *)stack;
 
     // 3. 그 외 
     // kernel에서 thread가 만들어지고 나서, user mode 로 복귀할것이다..
-    // np의 trapframe을 만들어주었으니, 여기에 user로 복귀했을 때 어디로 가야할 지를 적어주면 되겠다
+    // np의 trapframe 할당까지는 했음, 여기에 user로 복귀했을 때 어디로 가야할 지를 적어주면 되겠다
+    *(np->trapframe) = *(p->trapframe);
+    // 값을 복사하는 것이다.... *
     np->trapframe->epc = fn;
     np->trapframe->a0 = arg;
     // n_pages 짜리 stack 공간을 thread_create 에서 할당을 해줄테니, 
@@ -434,10 +452,17 @@ fail:
 }
 
 // TODO
+// 111
+// thread group 내에서 다른 thread가 죽을 때 거두어주는 함수
 int
 kjoin(uint64 stack_addr)
 {
   (void)stack_addr;
+  // 1. waitlock 처럼 joinlock을 만들어주어야하나...?
+  // -> 음 
+  // 일단 기본적으로 wait-wise 하게 짜주면 될 것 같다.
+
+
   return -1;
 }
 
