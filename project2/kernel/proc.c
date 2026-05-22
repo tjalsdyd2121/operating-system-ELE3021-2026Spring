@@ -102,6 +102,9 @@ allocpid()
   return pid;
 }
 
+
+// fork 될 때, 즉 thread group 의 leader가 태어날 때 호출될 듯.
+// PT까지는 안만들었지만 mm 구조체 만들고, 나 혼자 : refcount = 1 임을 명시.
 struct mm_struct *
 mm_alloc(void)
 {
@@ -115,17 +118,34 @@ mm_alloc(void)
   return mm;
 }
 
+// TODO
+// thread 그룹 내에서, 새로운 thread 가 태어날 때 호출될듯
 void
 mm_get(struct mm_struct *mm)
 {
   (void)mm;
 }
 
+// thread 그룹 내에서, 기존 thread 가 죽을 때 호출 될듯
+// 근데 leader thread가 죽을 때도 호출되니까 step1 에서 forktest가 오류...
 void
 mm_put(struct mm_struct *mm)
 {
-  (void)mm;
+  //(void)mm;
+  mm->refcount--;
+
+  if(mm->refcount == 0){
+    // TODO : free PT, mm
+    proc_freepagetable(mm->pagetable,mm->sz);
+    // kfree 를 사용해야함.
+    // mm이 할당된 page address...?
+    // 애초에 mm은 mm_struct의 주소 값이니까, kfree 내부에서 이 주소가 들어있는 page를 찾아낸다.
+    kfree(mm);
+  }
 }
+
+// 비어있는 va slot 을 찾는 함수.
+// 언제 호출될까?
 
 uint64
 find_free_tf_va(pagetable_t pagetable)
@@ -158,6 +178,8 @@ found:
   p->state = USED;
 
   // Default thread fields: a single-task process is its own group leader.
+  // thread group leader 가 태어날 때 allocproc이 호출 되니까 
+  // group_leader = p 로 해주는 모습. 
   p->mm = 0;
   p->group_leader = p;
   p->tgid = p->pid;
@@ -238,7 +260,7 @@ proc_pagetable(struct proc *p)
     uvmfree(pagetable, 0);
     return 0;
   }
-
+  // here !! 
   p->tf_va = TRAPFRAME;
   return pagetable;
 }
@@ -363,6 +385,7 @@ fail:
   return -1;
 }
 
+// TODO
 int
 kjoin(uint64 stack_addr)
 {

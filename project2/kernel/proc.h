@@ -81,6 +81,9 @@ struct trapframe {
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
+// 하나의 thread group은 같은 mm_struct를 가르킨다. 
+// 즉 한 프로세스 내의 thread 들은 같은 PT를 사용하기 때문
+// refcount 값이 leader를 포함한 thread group 의 크기를 나타내겠다
 struct mm_struct {
   pagetable_t pagetable;     // page table root
   uint64 sz;                 // user memory size (bytes)
