@@ -23,7 +23,7 @@ thread_create(void (*fn)(void *), void *arg, int n_pages)
   // NOTE THAT here is >>> user space <<< !!!!!
   // 그러니까 그냥 malloc system call을 호출하면 된다.
   void* stack = malloc(n_pages * PGSIZE);
-  if (stack == 0 ) return -1;
+  if (stack == 0) return -1;
   return clone(fn, arg,  stack, n_pages, CLONE_VM);
 }
 

@@ -127,7 +127,7 @@ mm_get(struct mm_struct *mm)
 {
   //(void)mm;
   // 이미 구현된 코드를보니 lock을 잡아야한다... 
-  printf("am i called?\n" );
+  //printf("mm called\n" );
   acquire(&mm->lock);
   mm->refcount++;
   release(&mm->lock);
@@ -150,6 +150,7 @@ mm_put(struct mm_struct *mm)
     release(&mm->lock);
     kfree(mm);
   }
+  else release(&mm->lock);
 }
 
 // 비어있는 va slot 을 찾는 함수.
@@ -167,7 +168,7 @@ find_free_tf_va(pagetable_t pagetable)
     pte = walk(pagetable, finder, 0);
     // 할당은 kclone에서 해주니까 alloc = 0; 찾기만 하는거임
     if(pte == 0 || ((*pte & PTE_V) == 0)) return finder;
-    return 0;
+    //return 0;
   }
   return 0;
 }
@@ -506,8 +507,9 @@ kjoin(uint64 stack_addr)
         uvmunmap(sibling->mm->pagetable, sibling->tf_va, 1, 1);
         // freeproc 에서 첫 조건문 피해가려고...
         sibling->trapframe = 0;
+        //sibling->mm->pagetable = 0;
         // refcount 감소 -> mm_put 필요
-        mm_put(sibling->mm);
+        //mm_put(sibling->mm);
         // 또한 Kstack도 할당 해제 해야함.
         // 근데 이건 freeproc에서 proc 구조체 해제 & PT 해제하면서 알아서 잘 해줌.
         freeproc(sibling);
