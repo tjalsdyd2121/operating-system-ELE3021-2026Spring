@@ -164,7 +164,7 @@ find_free_tf_va(pagetable_t pagetable)
   // 그리고 높은 곳에서 : TRAPFRAME - PGSIZE 부터 아래로 내려가야함.
   uint64 finder;
   pte_t *pte;
-  for(finder = TRAPFRAME - PGSIZE; finder >= USERTOP; finder -= PGSIZE){
+  for(finder = TRAPFRAME - PGSIZE; finder >= USERTOP && finder < TRAPFRAME; finder -= PGSIZE){
     pte = walk(pagetable, finder, 0);
     // 할당은 kclone에서 해주니까 alloc = 0; 찾기만 하는거임
     if(pte == 0 || ((*pte & PTE_V) == 0)) return finder;
@@ -521,7 +521,6 @@ kjoin(uint64 stack_addr)
       release(&sibling->lock); 
     }
     // thread group 에 나 혼자거나 내가 죽은 상태면 루프 탈출
-    // killed 함수 만들필요 없이 killed field 재활용 가능할 듯
     if(!havesibs || killed(t)){
       release(&wait_lock);
       return -1;
@@ -547,6 +546,46 @@ reparent(struct proc *p)
     }
   }
 }
+
+// 결국엔 exec.c 에서도 thread를 죽일수있어야하니까, 외부에서 접근 가능한 함수를 하나 만들자.
+// 기존의 kjoin, leader가 호출한 kexit, kkill과 매우 유사하긴 하다.
+// 근데 이제 kkill 은 본인까지 다 죽여버려서 함수 재사용이 안되고...
+void
+kill_others(void)
+{
+  struct proc *p = myproc();
+
+  if(p->group_leader != p) return; // leader인 경우에만 kexec 한다.
+  acquire(&wait_lock);
+
+  struct proc *finder;
+  int havesibs; 
+  for (;;) {
+    havesibs = 0;
+    for(finder = proc; finder < &proc[NPROC]; finder++){
+      if(finder == p || finder->tgid != p->pid) continue;
+
+      acquire(&finder->lock);
+      if(finder->state == ZOMBIE){
+        freeproc(finder);
+      }
+      else {
+        // 지금은 zombie가 알아서 되길 기다리는게 아니라 손수 killed 해주어야한다..
+        // 맘 같아선 kkill 에 인자 추가해서 재사용 마렵다....
+        finder->killed = 1;
+        if(finder->state == SLEEPING) finder->state = RUNNABLE;
+        havesibs = 1;
+      }
+      release(&finder->lock);
+    }
+    // 더이상 없으면 탈출
+    if(!havesibs) break;
+    
+    sleep(p, &wait_lock);
+  }
+  release(&wait_lock);
+}
+
 
 // Exit the current task.  Does not return.
 // An exited task remains in the zombie state until its parent calls

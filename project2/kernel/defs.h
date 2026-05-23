@@ -111,6 +111,9 @@ void              mm_get(struct mm_struct *);
 void              mm_put(struct mm_struct *);
 uint64            find_free_tf_va(pagetable_t);
 
+// proc.c - 마이 헬프펑션
+void kill_others(void);
+
 // swtch.S
 void            swtch(struct context*, struct context*);
 

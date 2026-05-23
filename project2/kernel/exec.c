@@ -138,7 +138,12 @@ kexec(char *path, char **argv)
   // 1. trapframe이 하나가 아니라서 tf_va 에 대해서 pa도 할당 해제하고 연결도 다 끊어야할 듯
   // 2. 현재의 address space에, 즉 thread group 의 address space의 heap 쪽에 sibling들의 stack 들이 존재.
   // 싹 다 밀어주어야함.
+  // 근데 지금까지 졸라게 구현해온 함수들이 정말 많은데,,, 같은 로직이지않나 싶다
+  // 애초에 지금 tf_va 끊고 어쩌고.... thread 죽이고... 이거 이미 다 구현했음 
+  // 근데 여긴 proc.c 가 아니네.... 헬프펑션 사용하기로 결정
   
+  kill_others();
+
   // Commit to the user image.
   acquire(&p->mm->lock);
   oldpagetable = p->mm->pagetable;
