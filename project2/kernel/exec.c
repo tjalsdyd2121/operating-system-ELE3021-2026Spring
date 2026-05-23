@@ -22,7 +22,9 @@ int flags2perm(int flags)
 
 //
 // the implementation of the exec() system call
-//
+// 444
+// exec 시엔 leader thread가 한다고 가정한다...
+// 그야 leader 빼고 다 죽여야하니까 그렇겠다.
 int
 kexec(char *path, char **argv)
 {
@@ -34,6 +36,8 @@ kexec(char *path, char **argv)
   struct proghdr ph;
   pagetable_t pagetable = 0, oldpagetable;
   struct proc *p = myproc();
+
+  if(p->pid != p->tgid) return -1;
 
   begin_op();
 
@@ -51,7 +55,9 @@ kexec(char *path, char **argv)
   // Is this really an ELF file?
   if(elf.magic != ELF_MAGIC)
     goto bad;
-
+  
+  // pt 는 새로 할당 받을 거...
+  // 일단 한번 할당 받아본다.
   if((pagetable = proc_pagetable(p)) == 0)
     goto bad;
 
@@ -127,6 +133,12 @@ kexec(char *path, char **argv)
       last = s+1;
   safestrcpy(p->name, last, sizeof(p->name));
 
+  // 와 여기가 젤 빡세네;
+  // 기존 구조와의 차이점 =
+  // 1. trapframe이 하나가 아니라서 tf_va 에 대해서 pa도 할당 해제하고 연결도 다 끊어야할 듯
+  // 2. 현재의 address space에, 즉 thread group 의 address space의 heap 쪽에 sibling들의 stack 들이 존재.
+  // 싹 다 밀어주어야함.
+  
   // Commit to the user image.
   acquire(&p->mm->lock);
   oldpagetable = p->mm->pagetable;
