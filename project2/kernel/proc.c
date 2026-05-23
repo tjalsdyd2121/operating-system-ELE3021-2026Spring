@@ -589,14 +589,33 @@ kexit(int status)
   if(p->group_leader == p){
     wakeup(p->parent);
     kkill(p->pid);
-    // 수정된 kkill 함수 활용... 내가 리더니까 그냥 같은 group thread 다 죽기.
-    // struct proc *finder;
-    // // TODO : Kill them all....
-    // for(finder = proc; finder < &proc[NPROC]; finder++){
-    //   if(finder->tgid == p->pid){
-    //     kkill(finder->pid);
-    //   }
-    // }
+    
+    struct proc *finder;
+    int havesibs;
+    // TODO : Kill them all....
+    // kjoin 과 비슷하게 짜면 될 듯
+    // kjoin은 해당되는 thread killed 해두고 나중에 leader가 알아서 죽여주기
+    // kexit를 leader가 호출 했을 때는 thread들 먼저 다 죽여주고 그 다음 나 죽기 
+    for (;;) {
+      havesibs = 0;
+      for(finder = proc; finder < &proc[NPROC]; finder++){
+        if(finder == p || finder->tgid != p->pid) continue;
+
+        acquire(&finder->lock);
+        havesibs = 1;
+        if(finder->state == ZOMBIE){
+          // 어짜피 나중에 leader도 사망할 예정이라서 tf_va slot 해제를 굳이 안해줘도 된다.
+          freeproc(finder);
+          //release(&finder->lock);
+        }
+        // 발견은 했는데, 이게 아직 ZOMBIE가 안되버림... 계속 기다리기.
+        else havesibs = 1;
+        release(&finder->lock);
+      }
+      if(!havesibs) break;
+      
+      sleep(p, &wait_lock);
+    }
   }
   else{
     wakeup(p->parent);
@@ -609,6 +628,9 @@ kexit(int status)
 
   release(&wait_lock);
   // Jump into the scheduler, never to return.
+  // 아 근데 만일 kexit 이 leader에 의한 호출일 때, sched로 가버리면 leader가 먼저 죽어버림
+  // 이제 누가 killed sibling 수거해주냐...
+  // 도 아니고 애초에 리더가 죽으면 address space mm PT 다 날라간다
   sched();
   panic("zombie exit");
 }
@@ -852,22 +874,23 @@ int
 kkill(int pid)
 {
   struct proc *p;
-
+  int gotkill;
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&p->lock);
     // 이제 모두 다 같이 죽는 syscall로 변경
     if(p->pid == pid || p->tgid == pid){
       p->killed = 1;
+      gotkill = 1;
       if(p->state == SLEEPING){
         // Wake process from sleep().
         p->state = RUNNABLE;
       }
-      release(&p->lock);
-      return 0;
+      // release(&p->lock);
+      // return 0;
     }
     release(&p->lock);
   }
-  return -1;
+  return gotkill ? 0 : -1;
 }
 
 void
