@@ -145,7 +145,7 @@ mm_put(struct mm_struct *mm)
     // TODO : free PT, mm
     proc_freepagetable(mm->pagetable,mm->sz);
     // kfree 를 사용해야함.
-    // mm이 할당된 page address...?
+    // mm이 할당된 page address는...?
     // 애초에 mm은 mm_struct의 주소 값이니까, kfree 내부에서 이 주소가 들어있는 page를 찾아낸다.
     release(&mm->lock);
     kfree(mm);
@@ -396,6 +396,7 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     // np의 trapframe 할당까지는 했음, 여기에 user로 복귀했을 때 어디로 가야할 지를 적어주면 되겠다
     *(np->trapframe) = *(p->trapframe);
     // 값을 복사하는 것이다.... *
+    // 또한 kernel 에선 pa 와 값이 똑같으니 가능한 개념인듯
     np->trapframe->epc = fn;
     np->trapframe->a0 = arg;
     // n_pages 짜리 stack 공간을 thread_create 에서 할당을 해줄테니, 
@@ -405,8 +406,6 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     // freeproc(np);
     // release(&np->lock);
     // return -1;
-
-
   } else {
     // === fork path ===
     if ((np->mm = mm_alloc()) == 0)
@@ -455,18 +454,82 @@ fail:
 // TODO
 // 111
 // thread group 내에서 다른 thread가 죽을 때 거두어주는 함수
+// 결국 user API인 thread_join까지 가야하는거고 thread join에서는 stack 위치를 알 방법이 없으니,
+// kjoin의 return 값을 sibling->ustack 으로 넣어주어야 join()을 콜하면 
 int
 kjoin(uint64 stack_addr)
 {
-  (void)stack_addr;
+  //(void)stack_addr;
   // 1. waitlock 처럼 joinlock을 만들어주어야하나...?
-  // -> 음 
+  // -> 음,,,, 아직 모르겠다
   // 일단 기본적으로 wait-wise 하게 짜주면 될 것 같다.
+  // 우선 말이 thread지, 사실 leader thread vs others 느낌이긴 하다.
+  // 즉 기본적으로 기존 구조에 완벽히 편승하여 thread를 구현한건데,
+  // 가장 대표적으로 proc[NPROC]에서 어떤 group의 thread 던지 다 찾아볼 수 있다!
 
+  struct proc *sibling;
+  int pid, tgid, havesibs;
+  uint64 ustack;
+  struct proc *t = myproc();
+  tgid = t->tgid;
+  acquire(&wait_lock);
+  for(;;){
+    havesibs = 0;
+    // 순회하면서 같은 group 에 있는 애들 중 ZOMBIE 인 애들 청소
+    for(sibling = proc; sibling < &proc[NPROC]; sibling++){
+      // sibling 이아니거나 뭐야 나잖아;
+      if ((sibling->tgid != tgid) || sibling == t)
+        continue;
+      
+      acquire(&sibling->lock);
+      havesibs = 1;
+      if(sibling->state == ZOMBIE){
+        pid = sibling->pid;
+        ustack = (uint64)sibling->ustack;
+        // TODO : 
+        // 3. stack 영역 해제; arg : stack_addr을 통해서
+        // 아니 근데 할당해제를 애초에 못한다
+        // 애초에 thread_join 에서 할당 해제를 해주는거 아닌가
+        // -> stack_addr 이라는게, user address space의 어떤 va인데,
+        // 이 곳에다가 sibling이 heap에서 사용중이던 stack va를 넘겨주어야함.
+        // 그런 고로 copyout 사용. (kwait 처럼...)
+        if(stack_addr != 0 && copyout(t->mm->pagetable, stack_addr,
+                                (char *)&ustack,
+                                sizeof(ustack)) < 0) {
+          release(&sibling->lock);
+          release(&wait_lock);
+          return -1;
+        }
+        // 1. trapframe pa 해제
+        // 2. va 에서 tf slot 해제
+        // 이 두 가지가 모두 uvmunmap 으로 가능! do_free <= 1
+        uvmunmap(sibling->mm->pagetable, sibling->tf_va, 1, 1);
+        // freeproc 에서 첫 조건문 피해가려고...
+        sibling->trapframe = 0;
+        // refcount 감소 -> mm_put 필요
+        mm_put(sibling->mm);
+        // 또한 Kstack도 할당 해제 해야함.
+        // 근데 이건 freeproc에서 proc 구조체 해제 & PT 해제하면서 알아서 잘 해줌.
+        freeproc(sibling);
+        release(&sibling->lock);
+        release(&wait_lock);
+        return pid;
+      }
+      release(&sibling->lock); 
+    }
+    // thread group 에 나 혼자거나 내가 죽은 상태면 루프 탈출
+    // killed 함수 만들필요 없이 killed field 재활용 가능할 듯
+    if(!havesibs || t->killed){
+      release(&wait_lock);
+      return -1;
+    }
 
+    // Wait for a sibling to exit.
+    // step 3에서 kwait 수정 시 wakeup 구현해주어야함
+    sleep(t, &wait_lock);  //DOC: wait-sleep
+  }
   return -1;
 }
-
 // Pass p's abandoned children to init.
 // Caller must hold wait_lock.
 void
@@ -534,6 +597,7 @@ kexit(int status)
 // Returns -1 if this proc has no such children.
 //
 // A sibling thread is NOT a child here — for that, see kjoin().
+// 222
 int
 kwait(uint64 addr)
 {

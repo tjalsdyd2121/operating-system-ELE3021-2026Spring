@@ -14,6 +14,7 @@
 // thread를 만들고 죽이는 user API....... 말고 영크크
 // 이거를 어따가 쓰나... 싶었는데 project1으로 따지면 set_nice 같은거
 // system call : clone이랑 join이 user.h 에 있었구나
+// umalloc 에 free, malloc, morecore 등등 여럿 있다.
 int
 thread_create(void (*fn)(void *), void *arg, int n_pages)
 {
@@ -29,5 +30,10 @@ thread_create(void (*fn)(void *), void *arg, int n_pages)
 int
 thread_join(void)
 {
-  return -1;
+  void* stack_addr;
+  int joined;
+  if ((joined = join((void **) &stack_addr)) > 0) free(stack_addr);
+  // stack 할당 해제 시켜주기
+  // by calling join() sys call.
+  return joined;
 }
