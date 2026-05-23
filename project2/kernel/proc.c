@@ -227,8 +227,13 @@ static void
 freeproc(struct proc *p)
 {
   if (p->trapframe) {
-    kfree((void *)p->trapframe);
-    p->trapframe = 0;
+    // kfree((void *)p->trapframe);
+    // p->trapframe = 0;
+    if(p->mm && p->mm->pagetable && p->tf_va){
+      uvmunmap(p->mm->pagetable, p->tf_va, 1, 0); 
+    }
+    kfree((void*)p->trapframe);
+    // 아니 이럴수가....
   }
   p->tf_va = 0;
 
@@ -504,12 +509,8 @@ kjoin(uint64 stack_addr)
         // 1. trapframe pa 해제
         // 2. va 에서 tf slot 해제
         // 이 두 가지가 모두 uvmunmap 으로 가능! do_free <= 1
-        uvmunmap(sibling->mm->pagetable, sibling->tf_va, 1, 1);
-        // freeproc 에서 첫 조건문 피해가려고...
-        sibling->trapframe = 0;
-        //sibling->mm->pagetable = 0;
         // refcount 감소 -> mm_put 필요
-        //mm_put(sibling->mm);
+        // 는 그냥 freeproc에서 싹다 알아서 하고 있어야했던거였고,,..
         // 또한 Kstack도 할당 해제 해야함.
         // 근데 이건 freeproc에서 proc 구조체 해제 & PT 해제하면서 알아서 잘 해줌.
         freeproc(sibling);
@@ -605,8 +606,6 @@ kexit(int status)
         if(finder->state == ZOMBIE){
           // 어짜피 나중에 leader도 사망할 예정이라서 tf_va slot 해제를 굳이 안해줘도 된다.
           // 아 일단 해보자;;
-          uvmunmap(p->mm->pagetable, finder->tf_va, 1, 0);
-          // do free는 0으로...freeproc에게 맡긴다.
           freeproc(finder);
           //release(&finder->lock);
         }
