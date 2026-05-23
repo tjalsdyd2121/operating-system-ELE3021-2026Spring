@@ -521,7 +521,7 @@ kjoin(uint64 stack_addr)
     }
     // thread group 에 나 혼자거나 내가 죽은 상태면 루프 탈출
     // killed 함수 만들필요 없이 killed field 재활용 가능할 듯
-    if(!havesibs || t->killed){
+    if(!havesibs || killed(t)){
       release(&wait_lock);
       return -1;
     }
@@ -575,21 +575,39 @@ kexit(int status)
   acquire(&wait_lock);
 
   // Give any children to init.
+  // thread group 내에 있는 모든 thread들은 같은 parent를 가질텐데
+  // 구현이 이미 proc[NPROC] 을 모두 순회하도록 되어있어서 상관 없음.
   reparent(p);
 
   // Parent might be sleeping in wait().  
   // And the group leader might be sleeping in join().
-  wakeup(p->parent);
-  if (p->group_leader != p)
-    wakeup(p->group_leader);
+  // 만약 leader 에 의한 호출이라면, sibling 들도 다 죽이기.
+  // TODO : 333
+  // 다 죽이기
+  //int isleader = ();
 
+  if(p->group_leader == p){
+    wakeup(p->parent);
+    kkill(p->pid);
+    // 수정된 kkill 함수 활용... 내가 리더니까 그냥 같은 group thread 다 죽기.
+    // struct proc *finder;
+    // // TODO : Kill them all....
+    // for(finder = proc; finder < &proc[NPROC]; finder++){
+    //   if(finder->tgid == p->pid){
+    //     kkill(finder->pid);
+    //   }
+    // }
+  }
+  else{
+    wakeup(p->parent);
+    wakeup(p->group_leader);
+  }
   acquire(&p->lock);
 
   p->xstate = status;
   p->state = ZOMBIE;
 
   release(&wait_lock);
-
   // Jump into the scheduler, never to return.
   sched();
   panic("zombie exit");
@@ -613,7 +631,9 @@ kwait(uint64 addr)
     // Scan through table looking for exited children.
     havekids = 0;
     for(pp = proc; pp < &proc[NPROC]; pp++){
-      if (pp->parent != p)
+      // leader 라면 tgid == pid.
+      // 자식이 아니거나, leader가 아니라면 pass
+      if (pp->parent != p || (pp->pid != pp->tgid))
         continue;
 
       // make sure the child isn't still in exit() or swtch().
@@ -630,6 +650,9 @@ kwait(uint64 addr)
           release(&wait_lock);
           return -1;
         }
+        // kjoin 과의 차이점 : trapframe 에 관련해서 뭘 해줄 필요가 굳이 없음!
+        // 지금은 thread leader에 대한 것이기 때문에 기존 kwait 처럼 kernel 자원 정리 해주면 됨.
+        // 추가로 애초에 freeproc을 수정해두었기 때문에 알아서 proc_freepagetable까지 호출, mm 도 알아서 정리
         freeproc(pp);
         release(&pp->lock);
         release(&wait_lock);
@@ -639,6 +662,7 @@ kwait(uint64 addr)
     }
 
     // No point waiting if we don't have any children.
+    // thread group 이 존재한다면, 무조건 leader thread 는 존재... 굳이 leader thread 는 따질 필요 없을듯.
     if(!havekids || killed(p)){
       release(&wait_lock);
       return -1;
@@ -831,7 +855,8 @@ kkill(int pid)
 
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&p->lock);
-    if(p->pid == pid){
+    // 이제 모두 다 같이 죽는 syscall로 변경
+    if(p->pid == pid || p->tgid == pid){
       p->killed = 1;
       if(p->state == SLEEPING){
         // Wake process from sleep().
