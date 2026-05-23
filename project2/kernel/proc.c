@@ -587,7 +587,6 @@ kexit(int status)
   //int isleader = ();
 
   if(p->group_leader == p){
-    wakeup(p->parent);
     kkill(p->pid);
     
     struct proc *finder;
@@ -602,9 +601,12 @@ kexit(int status)
         if(finder == p || finder->tgid != p->pid) continue;
 
         acquire(&finder->lock);
-        havesibs = 1;
+        //havesibs = 1;
         if(finder->state == ZOMBIE){
           // 어짜피 나중에 leader도 사망할 예정이라서 tf_va slot 해제를 굳이 안해줘도 된다.
+          // 아 일단 해보자;;
+          uvmunmap(p->mm->pagetable, finder->tf_va, 1, 0);
+          // do free는 0으로...freeproc에게 맡긴다.
           freeproc(finder);
           //release(&finder->lock);
         }
@@ -612,15 +614,18 @@ kexit(int status)
         else havesibs = 1;
         release(&finder->lock);
       }
+      // 더이상 없으면 탈출
       if(!havesibs) break;
       
       sleep(p, &wait_lock);
     }
   }
   else{
-    wakeup(p->parent);
     wakeup(p->group_leader);
   }
+  wakeup(p->parent);
+
+
   acquire(&p->lock);
 
   p->xstate = status;
@@ -874,7 +879,7 @@ int
 kkill(int pid)
 {
   struct proc *p;
-  int gotkill;
+  int gotkill = 0;
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&p->lock);
     // 이제 모두 다 같이 죽는 syscall로 변경
