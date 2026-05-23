@@ -457,10 +457,28 @@ fail:
 int
 kjoin(uint64 stack_addr)
 {
-  (void)stack_addr;
+  //(void)stack_addr;
   // 1. waitlock 처럼 joinlock을 만들어주어야하나...?
-  // -> 음 
+  // -> 음,,,, 아직 모르겠다
   // 일단 기본적으로 wait-wise 하게 짜주면 될 것 같다.
+  // 우선 말이 thread지, 사실 leader thread vs others 느낌이긴 하다.
+  // 즉 기본적으로 기존 구조에 완벽히 편승하여 thread를 구현한건데,
+  // 가장 대표적으로 proc[NPROC]에서 어떤 group의 thread 던지 다 찾아볼 수 있다!
+
+  struct proc *sibling;
+  //int havekids, pid, tgid;
+  // struct proc *t = myproc();
+  //acquire(&wait_lock);
+  return -1;
+  for(;;){
+    // 순회하면서 같은 group 에 있는 애들 중 ZOMBIE 인 애들 청소
+    for(sibling = proc; sibling < &proc[NPROC]; sibling++){
+      //t->g;
+      // if (){
+
+      // }
+    }
+  }
 
 
   return -1;
@@ -533,6 +551,7 @@ kexit(int status)
 // Returns -1 if this proc has no such children.
 //
 // A sibling thread is NOT a child here — for that, see kjoin().
+// 222
 int
 kwait(uint64 addr)
 {
