@@ -507,12 +507,13 @@ kjoin(uint64 stack_addr)
         // -> stack_addr 이라는게, user address space의 어떤 va인데,
         // 이 곳에다가 sibling이 heap에서 사용중이던 stack va를 넘겨주어야함.
         // 그런 고로 copyout 사용. (kwait 처럼...)
-        if(stack_addr != 0 && copyout(t->mm->pagetable, stack_addr,
-                                (char *)&ustack,
-                                sizeof(ustack)) < 0) {
-          release(&sibling->lock);
-          release(&wait_lock);
-          return -1;
+        if(stack_addr != 0 ){
+          if(copyout(t->mm->pagetable, stack_addr,(char *)&ustack, sizeof(ustack)) < 0) {
+            printf("kjoin: copyout failed! tgid=%d, stack_addr=%lu\n", tgid, stack_addr);
+            release(&sibling->lock);
+            release(&wait_lock);
+            return -1;
+          }
         }
         // 1. trapframe pa 해제
         // 2. va 에서 tf slot 해제
@@ -537,8 +538,8 @@ kjoin(uint64 stack_addr)
 
     // Wait for a sibling to exit.
     // step 3에서 kwait 수정 시 wakeup 구현해주어야함
-    //sleep(t->group_leader, &wait_lock);  //DOC: wait-sleep
-    sleep(t, &wait_lock);  //DOC: wait-sleep
+    sleep(t->group_leader, &wait_lock);  //DOC: wait-sleep
+    //sleep(t, &wait_lock);  //DOC: wait-sleep
   }
   return -1;
 }
@@ -928,11 +929,14 @@ int
 kkill(int pid)
 {
   struct proc *p;
+  struct proc *finder;
+  uint64 thread_group = 0;
+  for(finder = proc; finder < &proc[NPROC]; finder++) if(finder->pid == (uint64) pid) thread_group = finder->tgid;
   int gotkill = 0;
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&p->lock);
     // 이제 모두 다 같이 죽는 syscall로 변경
-    if(p->pid == pid || p->tgid == pid){
+    if(p->tgid == thread_group){
       p->killed = 1;
       gotkill = 1;
       if(p->state == SLEEPING){
