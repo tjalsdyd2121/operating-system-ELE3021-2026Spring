@@ -204,6 +204,7 @@ freeproc(struct proc *p)
       uvmunmap(p->mm->pagetable, p->tf_va, 1, 0); 
     }
     kfree((void*)p->trapframe);
+    p->trapframe = 0;
   }
   p->tf_va = 0;
 
