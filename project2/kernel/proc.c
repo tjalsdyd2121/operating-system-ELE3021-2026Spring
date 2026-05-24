@@ -479,15 +479,15 @@ kjoin(uint64 stack_addr)
   // 가장 대표적으로 proc[NPROC]에서 어떤 group의 thread 던지 다 찾아볼 수 있다!
 
   struct proc *sibling;
-  int pid, tgid;
-  //int pid, tgid, havesibs;
+  //int pid, tgid;
+  int pid, tgid, havesibs;
 
   uint64 ustack;
   struct proc *t = myproc();
   tgid = t->tgid;
   acquire(&wait_lock);
   for(;;){
-    //havesibs = 0;
+    havesibs = 0;
     // 순회하면서 같은 group 에 있는 애들 중 ZOMBIE 인 애들 청소
     for(sibling = proc; sibling < &proc[NPROC]; sibling++){
       // sibling 이아니거나 뭐야 나잖아;
@@ -495,7 +495,7 @@ kjoin(uint64 stack_addr)
         continue;
       
       acquire(&sibling->lock);
-      //havesibs = 1;
+      havesibs = 1;
       if(sibling->state == ZOMBIE){
         pid = sibling->pid;
         ustack = (uint64)sibling->ustack;
@@ -528,8 +528,8 @@ kjoin(uint64 stack_addr)
       release(&sibling->lock); 
     }
     // thread group 에 나 혼자거나 내가 죽은 상태면 루프 탈출
-    // if(!havesibs || killed(t)){
-    if(killed(t)){
+    if(!havesibs || killed(t)){
+    //if(killed(t)){
       release(&wait_lock);
       return -1;
     }
@@ -538,7 +538,6 @@ kjoin(uint64 stack_addr)
     // step 3에서 kwait 수정 시 wakeup 구현해주어야함
     //sleep(t->group_leader, &wait_lock);  //DOC: wait-sleep
     sleep(t, &wait_lock);  //DOC: wait-sleep
-
   }
   return -1;
 }
@@ -637,8 +636,8 @@ kexit(int status)
   //int isleader = ();
 
   if(p->group_leader == p){
-    //kkill(p->pid);
-    kill_others();
+    kkill(p->pid);
+    //kill_others();
     
     struct proc *finder;
     int havesibs;
