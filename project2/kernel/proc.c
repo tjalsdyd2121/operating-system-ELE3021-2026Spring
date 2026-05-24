@@ -164,8 +164,8 @@ find_free_tf_va(pagetable_t pagetable)
   // 그리고 높은 곳에서 : TRAPFRAME - PGSIZE 부터 아래로 내려가야함.
   uint64 finder;
   pte_t *pte;
-  //  for(finder = TRAPFRAME - PGSIZE; finder >= USERTOP && finder < TRAPFRAME; finder -= PGSIZE){
-  for(finder = TRAPFRAME - PGSIZE; finder >= USERTOP; finder -= PGSIZE){
+  //for(finder = TRAPFRAME - PGSIZE; finder >= USERTOP && finder < TRAPFRAME; finder -= PGSIZE){
+  for(finder = TRAPFRAME - PGSIZE; finder > USERTOP; finder -= PGSIZE){
     pte = walk(pagetable, finder, 0);
     // 할당은 kclone에서 해주니까 alloc = 0; 찾기만 하는거임
     if(pte == 0 || ((*pte & PTE_V) == 0)) return finder;
@@ -368,6 +368,7 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     if (p->group_leader != p) {
       goto fail;
     }
+    
     // 공유되는 것들?
     // mm의 내용 자체는 공유된다.
     // 즉 leader thread의 mm을 가르키게 하면 되겠다.
