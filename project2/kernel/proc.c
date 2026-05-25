@@ -510,7 +510,6 @@ kjoin(uint64 stack_addr)
         // 그런 고로 copyout 사용. (kwait 처럼...)
         if(stack_addr != 0 ){
           if(copyout(t->mm->pagetable, stack_addr,(char *)&ustack, sizeof(ustack)) < 0) {
-            printf("kjoin: copyout failed! tgid=%d, stack_addr=%lu\n", tgid, stack_addr);
             release(&sibling->lock);
             release(&wait_lock);
             return -1;
