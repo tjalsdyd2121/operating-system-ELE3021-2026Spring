@@ -416,7 +416,6 @@ kjoin(uint64 stack_addr)
         ustack = (uint64)sibling->ustack;
         if(stack_addr != 0 ){
           if(copyout(t->mm->pagetable, stack_addr,(char *)&ustack, sizeof(ustack)) < 0) {
-            printf("kjoin: copyout failed! tgid=%d, stack_addr=%lu\n", tgid, stack_addr);
             release(&sibling->lock);
             release(&wait_lock);
             return -1;
@@ -459,7 +458,7 @@ kill_others(void)
 {
   struct proc *p = myproc();
 
-  if(p->group_leader != p) return; // leader인 경우에만 kexec 한다.
+  if(p->group_leader != p) return; 
   acquire(&wait_lock);
 
   struct proc *finder;
@@ -796,7 +795,6 @@ kkill(int pid)
   int gotkill = 0;
   for(p = proc; p < &proc[NPROC]; p++){
     acquire(&p->lock);
-    // 이제 모두 다 같이 죽는 syscall로 변경
     if(p->tgid == thread_group){
       p->killed = 1;
       gotkill = 1;
@@ -804,8 +802,6 @@ kkill(int pid)
         // Wake process from sleep().
         p->state = RUNNABLE;
       }
-      // release(&p->lock);
-      // return 0;
     }
     release(&p->lock);
   }
