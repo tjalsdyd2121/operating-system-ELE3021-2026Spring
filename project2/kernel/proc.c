@@ -229,6 +229,9 @@ found:
 static void
 freeproc(struct proc *p)
 {
+  if(p->state == UNUSED) {
+    return;
+  } 
   if (p->trapframe) {
     // kfree((void *)p->trapframe);
     // p->trapframe = 0;
@@ -403,6 +406,7 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     }
     // trapframe slot 찾아주기
     if (mappages(p->mm->pagetable, np->tf_va, PGSIZE, (uint64)(np->trapframe), PTE_R | PTE_W) < 0){
+      np->tf_va = 0; 
       release(&p->mm->lock);
       goto fail;
     }
