@@ -234,7 +234,7 @@ freeproc(struct proc *p)
     // p->trapframe = 0;
     if(p->mm) {
       acquire(&p->mm->lock);
-      if(p->mm->pagetable && p->tf_va){
+      if(p->mm->pagetable && p->tf_va && p->tf_va != TRAPFRAME){
         uvmunmap(p->mm->pagetable, p->tf_va, 1, 0); 
       }
       release(&p->mm->lock);
@@ -396,17 +396,17 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     // 그중 register는 당연히 trapframe 내에 보유 중이겠다.
     // 고로 trapframe은 당연히 분리되어야한다. 
     // by find_free_tf_va() !! 
-    acquire(&np->mm->lock);
+    acquire(&p->mm->lock);
     if ((np->tf_va = find_free_tf_va(np->mm->pagetable)) == 0){
-      release(&np->mm->lock);
+      release(&p->mm->lock);
       goto fail;
     }
     // trapframe slot 찾아주기
     if (mappages(p->mm->pagetable, np->tf_va, PGSIZE, (uint64)(np->trapframe), PTE_R | PTE_W) < 0){
-      release(&np->mm->lock);
+      release(&p->mm->lock);
       goto fail;
     }
-    release(&np->mm->lock);
+    release(&p->mm->lock);
     // va pa 로 매핑 해주기.
 
     // 2. *ustack
@@ -437,9 +437,13 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
       goto fail;
     if ((np->mm->pagetable = proc_pagetable(np)) == 0)
       goto fail;
-    if (uvmcopy(p->mm->pagetable, np->mm->pagetable, p->mm->sz) < 0)
+    acquire(&p->mm->lock);
+    if (uvmcopy(p->mm->pagetable, np->mm->pagetable, p->mm->sz) < 0){
+      release(&p->mm->lock);
       goto fail;
+    }
     np->mm->sz = p->mm->sz;
+    release(&p->mm->lock);
     np->group_leader = np;
     np->tgid         = np->pid;
 
@@ -521,11 +525,13 @@ kjoin(uint64 stack_addr)
         // 이 곳에다가 sibling이 heap에서 사용중이던 stack va를 넘겨주어야함.
         // 그런 고로 copyout 사용. (kwait 처럼...)
         if(stack_addr != 0 ){
+          acquire(&t->mm->lock);
           if(copyout(t->mm->pagetable, stack_addr,(char *)&ustack, sizeof(ustack)) < 0) {
             release(&sibling->lock);
             release(&wait_lock);
             return -1;
           }
+          release(&t->mm->lock);
         }
         // 1. trapframe pa 해제
         // 2. va 에서 tf slot 해제
@@ -732,12 +738,15 @@ kwait(uint64 addr)
       if(pp->state == ZOMBIE){
         // Found one.
         pid = pp->pid;
-        if(addr != 0 && copyout(p->mm->pagetable, addr,
-                                (char *)&pp->xstate,
-                                sizeof(pp->xstate)) < 0) {
-          release(&pp->lock);
-          release(&wait_lock);
-          return -1;
+        if(addr != 0){
+          acquire(&p->mm->lock);
+          if(copyout(p->mm->pagetable, addr,(char *)&pp->xstate,sizeof(pp->xstate)) < 0){
+            release(&p->mm->lock);
+            release(&pp->lock);
+            release(&wait_lock);
+            return -1;
+          }
+          release(&p->mm->lock);
         }
         // kjoin 과의 차이점 : trapframe 에 관련해서 뭘 해줄 필요가 굳이 없음!
         // 지금은 thread leader에 대한 것이기 때문에 기존 kwait 처럼 kernel 자원 정리 해주면 됨.
