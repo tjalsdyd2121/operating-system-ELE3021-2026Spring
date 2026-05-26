@@ -140,6 +140,7 @@ mm_put(struct mm_struct *mm)
 {
   //(void)mm;
   acquire(&mm->lock);
+  //printf("mm_put: pid=%d ref=%d\n", myproc()->pid, mm->refcount);
   mm->refcount--;
   if(mm->refcount == 0){
     // TODO : free PT, mm
@@ -150,7 +151,7 @@ mm_put(struct mm_struct *mm)
     release(&mm->lock);
     kfree(mm);
   }
-  else release(&mm->lock);
+  else {release(&mm->lock);}
 }
 
 // 비어있는 va slot 을 찾는 함수.
@@ -231,19 +232,24 @@ freeproc(struct proc *p)
   if (p->trapframe) {
     // kfree((void *)p->trapframe);
     // p->trapframe = 0;
-    if(p->mm && p->mm->pagetable && p->tf_va){
-      uvmunmap(p->mm->pagetable, p->tf_va, 1, 0); 
+    if(p->mm) {
+      acquire(&p->mm->lock);
+      if(p->mm->pagetable && p->tf_va){
+        uvmunmap(p->mm->pagetable, p->tf_va, 1, 0); 
+      }
+      release(&p->mm->lock);
     }
     kfree((void*)p->trapframe);
     p->trapframe = 0;
     // 아니 이럴수가....
   }
   p->tf_va = 0;
-
+  //acquire(&p->mm->lock);
   if (p->mm) {
     mm_put(p->mm);
     p->mm = 0;
   }
+  //release(&p->mm->lock);
 
   p->pid = 0;
   p->parent = 0;
@@ -390,11 +396,17 @@ kclone(uint64 fn, uint64 arg, uint64 stack, int n_pages, int flags)
     // 그중 register는 당연히 trapframe 내에 보유 중이겠다.
     // 고로 trapframe은 당연히 분리되어야한다. 
     // by find_free_tf_va() !! 
-    if ((np->tf_va = find_free_tf_va(np->mm->pagetable)) == 0)
+    acquire(&np->mm->lock);
+    if ((np->tf_va = find_free_tf_va(np->mm->pagetable)) == 0){
+      release(&np->mm->lock);
       goto fail;
+    }
     // trapframe slot 찾아주기
-    if (mappages(p->mm->pagetable, np->tf_va, PGSIZE, (uint64)(np->trapframe), PTE_R | PTE_W) < 0)
+    if (mappages(p->mm->pagetable, np->tf_va, PGSIZE, (uint64)(np->trapframe), PTE_R | PTE_W) < 0){
+      release(&np->mm->lock);
       goto fail;
+    }
+    release(&np->mm->lock);
     // va pa 로 매핑 해주기.
 
     // 2. *ustack
