@@ -22,9 +22,7 @@ int flags2perm(int flags)
 
 //
 // the implementation of the exec() system call
-// 444
-// exec 시엔 leader thread가 한다고 가정한다...
-// 그야 leader 빼고 다 죽여야하니까 그렇겠다.
+// 
 int
 kexec(char *path, char **argv)
 {
@@ -132,15 +130,6 @@ kexec(char *path, char **argv)
     if(*s == '/')
       last = s+1;
   safestrcpy(p->name, last, sizeof(p->name));
-
-  // 와 여기가 젤 빡세네;
-  // 기존 구조와의 차이점 =
-  // 1. trapframe이 하나가 아니라서 tf_va 에 대해서 pa도 할당 해제하고 연결도 다 끊어야할 듯
-  // 2. 현재의 address space에, 즉 thread group 의 address space의 heap 쪽에 sibling들의 stack 들이 존재.
-  // 싹 다 밀어주어야함.
-  // 근데 지금까지 졸라게 구현해온 함수들이 정말 많은데,,, 같은 로직이지않나 싶다
-  // 애초에 지금 tf_va 끊고 어쩌고.... thread 죽이고... 이거 이미 다 구현했음 
-  // 근데 여긴 proc.c 가 아니네.... 헬프펑션 사용하기로 결정
   
   kill_others();
 
