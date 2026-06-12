@@ -645,7 +645,7 @@ mmapfault(uint64 va)
   // 2. vmfault 따라하기,,,
   va = PGROUNDDOWN(va);
   if(ismapped(p->pagetable, va)) {
-    return 0;
+    return -1;
   }
   uint64 mem = (uint64) kalloc();
   if(mem == 0) return -1;

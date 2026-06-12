@@ -4,7 +4,12 @@
 #include "riscv.h"
 #include "spinlock.h"
 #include "proc.h"
+// 아니 C ㄹㅇ 개구리네..
+#include "sleeplock.h"
+#include "fs.h"
 #include "defs.h"
+#include "fcntl.h"
+#include "file.h"
 
 struct cpu cpus[NCPU];
 
@@ -346,6 +351,41 @@ kexit(int status)
 
   if(p == initproc)
     panic("init exiting");
+
+
+  // 프로세스가 죽기 전에, mapped 된 file들을 해제해야함.
+  // -> unmap 이랑 매우 비슷
+  struct vma *v;
+  uint64 a;
+  pte_t *pte;
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(!v->used) continue;
+    for(a = v->addr ; a < v->addr + v->length ; a += PGSIZE){
+      if((pte = walk(p->pagetable, a, 0)) == 0) // leaf page table entry allocated?
+        continue;
+      if((*pte & PTE_V) == 0)  // has physical page been allocated?
+        continue;
+      
+      uint64 pa = PTE2PA(*pte);
+      // filewrite 참고...
+      if(v->flags & MAP_SHARED){
+        uint off = v->offset + (a - v->addr);
+        begin_op();
+        ilock(v->f->ip);
+        // mmapfualt와 마찬가지... 현재 여긴 kernel 이다.
+        writei(v->f->ip, 0, pa, off, PGSIZE);
+        iunlock(v->f->ip);
+        end_op();
+      }
+
+      kfree((void *)pa);
+      *pte = 0;
+    }
+    // 길이를 줄이는게 아니라 그냥 닫아버리면 됨.
+    fileclose(v->f);
+    v->used = 0;
+    v->f = 0;
+  }
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){
