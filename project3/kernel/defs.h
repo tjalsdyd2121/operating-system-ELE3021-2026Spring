@@ -8,6 +8,7 @@ struct spinlock;
 struct sleeplock;
 struct stat;
 struct superblock;
+struct vma;
 
 // bio.c
 void            binit(void);
@@ -186,3 +187,4 @@ void            virtio_disk_intr(void);
 
 // mmap.c (in sysfile.c)
 int             mmapfault(uint64);
+void            unmapvma(struct proc *, struct vma *, uint64, int);

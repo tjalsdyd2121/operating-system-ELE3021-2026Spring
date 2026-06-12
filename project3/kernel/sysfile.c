@@ -505,6 +505,47 @@ sys_pipe(void)
   return 0;
 }
 
+
+void unmapvma(struct proc *p, struct vma *v, uint64 addr, int len){
+  uint64 a;
+  pte_t *pte;
+  for(a = addr ; a < addr + len ; a += PGSIZE){
+    if((pte = walk(p->pagetable, a, 0)) == 0) // leaf page table entry allocated?
+      continue;
+    if((*pte & PTE_V) == 0)  // has physical page been allocated?
+      continue;
+    
+    uint64 pa = PTE2PA(*pte);
+    // filewrite 참고...
+    if(v->flags & MAP_SHARED){
+      uint off = v->offset + (a - v->addr);
+      begin_op();
+      ilock(v->f->ip);
+      // mmapfualt와 마찬가지... 현재 여긴 kernel 이다.
+      writei(v->f->ip, 0, pa, off, PGSIZE);
+      iunlock(v->f->ip);
+      end_op();
+    }
+
+    kfree((void *)pa);
+    *pte = 0;
+  }
+
+  // 2. adjust 
+  // 0~10 인데 0~7같은 경우는 7~10. 즉  앞 쪽도 조정해야함
+  if(addr == v->addr){
+    v->addr += len;
+    v->offset += len;
+  } 
+  v->length -= len;
+  // 줄였는데 0이 되어버리면 파일 닫기
+  if(v->length == 0){
+    fileclose(v->f);
+    v->used = 0;
+    v->f = 0;
+  }
+}
+
 uint64
 sys_mmap(void)
 {
@@ -585,43 +626,9 @@ sys_munmap(void)
   // 1. WB, free, bit clear...
 
   // uvmunmap 로직 참고
-  uint64 a;
-  pte_t *pte;
-  for(a = addr ; a < addr + len ; a += PGSIZE){
-    if((pte = walk(p->pagetable, a, 0)) == 0) // leaf page table entry allocated?
-      continue;
-    if((*pte & PTE_V) == 0)  // has physical page been allocated?
-      continue;
-    
-    uint64 pa = PTE2PA(*pte);
-    // filewrite 참고...
-    if(v->flags & MAP_SHARED){
-      uint off = v->offset + (a - v->addr);
-      begin_op();
-      ilock(v->f->ip);
-      // mmapfualt와 마찬가지... 현재 여긴 kernel 이다.
-      writei(v->f->ip, 0, pa, off, PGSIZE);
-      iunlock(v->f->ip);
-      end_op();
-    }
-
-    kfree((void *)pa);
-    *pte = 0;
-  }
-
-  // 2. adjust 
-  // 0~10 인데 0~7같은 경우는 7~10. 즉  앞 쪽도 조정해야함
-  if(addr == v->addr){
-    v->addr += len;
-    v->offset += len;
-  } 
-  v->length -= len;
-  // 줄였는데 0이 되어버리면 파일 닫기
-  if(v->length == 0){
-    fileclose(v->f);
-    v->used = 0;
-    v->f = 0;
-  }
+  // 헬퍼펑션 호출! 
+  unmapvma(p,v,addr,len);
+  
   return 0;
 }
 
