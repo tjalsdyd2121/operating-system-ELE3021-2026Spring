@@ -15,6 +15,7 @@
 #include "sleeplock.h"
 #include "file.h"
 #include "fcntl.h"
+#include "memlayout.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -507,7 +508,56 @@ sys_pipe(void)
 uint64
 sys_mmap(void)
 {
-  return -1;
+  // char *mmap(int len, int prot, int flags, int fd, int offset);
+  int len, prot, flags, offset;
+  struct file *f;
+  struct proc *p = myproc();
+  struct vma *v;
+  // arg 받아오기...
+  argint(0, &len);
+  argint(1, &prot);
+  argint(2, &flags);
+  argint(4, &offset);
+  
+  if(argfd(3, 0, &f) < 0) return -1;
+
+  // len이 양수 && PGSIZE의 배수냐, flags 가 알맞는 단일 micro냐, offset 도 마찬가지
+  if(len <= 0 || ((len % PGSIZE) != 0)) return -1;
+  if(flags != MAP_SHARED && flags != MAP_PRIVATE) return -1;
+  if(offset < 0 || ((offset % PGSIZE) != 0)) return -1;
+
+  // VA slot 찾기... 플젝 2때처럼..
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(v->used) continue;
+    // 찾았음
+    break;
+  }
+  // 근데 끝까지 갔다면 남는 slot 없다는 말
+  if(v == &p->vmas[NVMA]) return -1;
+  
+  // addr space 내에서 남는 공간 찾기..
+  struct vma *finder;
+  uint64 base = TRAPFRAME;
+  // base update... 높은 곳에서 아래로 내려가자
+  for(finder = p->vmas; finder < &p->vmas[NVMA]; finder++){
+    if(finder->used && (finder->addr < base)) base = finder->addr;
+  }
+
+  // 빈 위치 찾음; -> len 길이만큼 할당... 근데 이제 PGSIZE를 기준으로
+  uint64 addr = PGROUNDDOWN(base - len);
+  if(addr < PGROUNDUP(p->sz)) return -1;
+
+  v->used = 1;
+  v->addr = addr;
+  v->length = len;
+  v->prot = prot;
+  v->flags = flags;
+  v->offset = offset;
+  v->f = filedup(f);
+  // filedup에 refcount 구현이 다 되어있다...
+
+  return addr;
+
 }
 
 uint64
