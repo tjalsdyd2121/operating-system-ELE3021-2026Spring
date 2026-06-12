@@ -563,7 +563,66 @@ sys_mmap(void)
 uint64
 sys_munmap(void)
 {
-  return -1;
+  // int munmap(void *addr, int len);
+  uint64 addr;
+  int len;
+  struct proc *p = myproc();
+  struct vma *v;
+  argaddr(0, &addr);
+  argint(1, &len);
+  
+  if(len <= 0 || ((len % PGSIZE) != 0)) return -1;
+
+  // 순회해서 v 찾아주기...
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(v->used && (addr >= v->addr) && (addr + len <= v->addr + v->length)) break;
+  }
+  // 끝에 도달한거면 해당하는게 없는거임...
+  if(v == &p->vmas[NVMA]) return -1;
+  // 0~10 인데, 4~6을 free 하는 경우는 없다고 함
+  if((addr != v->addr) && (addr + len != v->addr + v->length)) return -1;
+
+  // 1. WB, free, bit clear...
+
+  // uvmunmap 로직 참고
+  uint64 a;
+  pte_t *pte;
+  for(a = addr ; a < addr + len ; a += PGSIZE){
+    if((pte = walk(p->pagetable, a, 0)) == 0) // leaf page table entry allocated?
+      continue;
+    if((*pte & PTE_V) == 0)  // has physical page been allocated?
+      continue;
+    
+    uint64 pa = PTE2PA(*pte);
+    // filewrite 참고...
+    if(v->flags & MAP_SHARED){
+      uint off = v->offset + (a - v->addr);
+      begin_op();
+      ilock(v->f->ip);
+      // mmapfualt와 마찬가지... 현재 여긴 kernel 이다.
+      writei(v->f->ip, 0, pa, off, PGSIZE);
+      iunlock(v->f->ip);
+      end_op();
+    }
+
+    kfree((void *)pa);
+    *pte = 0;
+  }
+
+  // 2. adjust 
+  // 0~10 인데 0~7같은 경우는 7~10. 즉  앞 쪽도 조정해야함
+  if(addr == v->addr){
+    v->addr += len;
+    v->offset += len;
+  } 
+  v->length -= len;
+  // 줄였는데 0이 되어버리면 파일 닫기
+  if(v->length == 0){
+    fileclose(v->f);
+    v->used = 0;
+    v->f = 0;
+  }
+  return 0;
 }
 
 
@@ -589,8 +648,7 @@ mmapfault(uint64 va)
     return 0;
   }
   uint64 mem = (uint64) kalloc();
-  if(mem == 0)
-    return 0;
+  if(mem == 0) return -1;
   memset((void *) mem, 0, PGSIZE);
   
   // 3. 명세에 있는대로, fileread 따라하기..
@@ -602,20 +660,20 @@ mmapfault(uint64 va)
   ilock(f->ip);
   readi(f->ip, 0, mem, off, PGSIZE);
   // fileread의 경우, 유저프로그램 -> 즉 user addr space에서 읽고있는거라서 1
-  // 현재 mem이 있는 곳이 kernel 이니까... user_dst = 1;
+  // 현재 mem이 있는 곳이 kernel 이니까... user_dst = 0;
   iunlock(f->ip);
 
   // 4. PTE 로 변환...
   // 일단 default...
-  int permission = PTE_U;
+  int perm = PTE_U;
   // R 이면 R 켜주고, W면 W 켜주기.
   // X 는 고려 X... zzzz
   // 주석에도 나와있고, 애초에 memory mapped file인데 실행할 상황이 없는듯
-  if(v->prot & PROT_READ) permission |= PTE_R;
-  if(v->prot & PROT_WRITE) permission |= PTE_W;
+  if(v->prot & PROT_READ) perm |= PTE_R;
+  if(v->prot & PROT_WRITE) perm |= PTE_W;
 
   // 역시 vmfault 따라하기...
-  if(mappages(p->pagetable, va, PGSIZE, mem, permission) != 0){
+  if(mappages(p->pagetable, va, PGSIZE, mem, perm) != 0){
     kfree((void *)mem);                  // 매핑 실패 시 페이지 반납
     return -1;
   }
