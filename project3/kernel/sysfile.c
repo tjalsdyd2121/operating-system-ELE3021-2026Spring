@@ -507,6 +507,7 @@ sys_pipe(void)
 
 
 void unmapvma(struct proc *p, struct vma *v, uint64 addr, int len){
+  // uvmunmap 함수 참고...
   uint64 a;
   pte_t *pte;
   for(a = addr ; a < addr + len ; a += PGSIZE){
@@ -626,7 +627,7 @@ sys_munmap(void)
   // 1. WB, free, bit clear...
 
   // uvmunmap 로직 참고
-  // 헬퍼펑션 호출! 
+  // 헬퍼펑션 호출
   unmapvma(p,v,addr,len);
   
   return 0;
@@ -681,7 +682,7 @@ mmapfault(uint64 va)
 
   // 역시 vmfault 따라하기...
   if(mappages(p->pagetable, va, PGSIZE, mem, perm) != 0){
-    kfree((void *)mem);                  // 매핑 실패 시 페이지 반납
+    kfree((void *)mem);
     return -1;
   }
   // 과제명세 변경... 0으로 return
