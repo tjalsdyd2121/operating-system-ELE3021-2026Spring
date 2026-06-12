@@ -294,6 +294,16 @@ kfork(void)
       np->ofile[i] = filedup(p->ofile[i]);
   np->cwd = idup(p->cwd);
 
+  // fd 처리 위에서 완료...
+  // mmap 처럼 찾아주기
+  struct vma *v;
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(!v->used) continue;
+    // 찾았다... 복사해주고 ref count 올려주기
+    np->vmas[v - p->vmas] = *v;
+    filedup(v->f);
+  }
+
   safestrcpy(np->name, p->name, sizeof(p->name));
 
   pid = np->pid;
