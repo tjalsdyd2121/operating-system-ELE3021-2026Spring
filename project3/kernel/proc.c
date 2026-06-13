@@ -294,6 +294,16 @@ kfork(void)
       np->ofile[i] = filedup(p->ofile[i]);
   np->cwd = idup(p->cwd);
 
+  // fd 처리 위에서 완료...
+  // mmap 처럼 찾아주기
+  struct vma *v;
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(!v->used) continue;
+    // 찾았다... 복사해주고 ref count 올려주기
+    np->vmas[v - p->vmas] = *v;
+    filedup(v->f);
+  }
+
   safestrcpy(np->name, p->name, sizeof(p->name));
 
   pid = np->pid;
@@ -337,6 +347,14 @@ kexit(int status)
   if(p == initproc)
     panic("init exiting");
 
+
+  // 프로세스가 죽기 전에, mapped 된 file들을 해제해야함.
+  // -> unmap 이랑 비슷
+  // 걍 helper를 만들자!
+  for(struct vma *v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(!v->used) continue;
+    unmapvma(p,v,v->addr,v->length);
+  }
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){
     if(p->ofile[fd]){

@@ -15,6 +15,7 @@
 #include "sleeplock.h"
 #include "file.h"
 #include "fcntl.h"
+#include "memlayout.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -504,20 +505,186 @@ sys_pipe(void)
   return 0;
 }
 
+
+void unmapvma(struct proc *p, struct vma *v, uint64 addr, int len){
+  // uvmunmap 함수 참고...
+  uint64 a;
+  pte_t *pte;
+  for(a = addr ; a < addr + len ; a += PGSIZE){
+    if((pte = walk(p->pagetable, a, 0)) == 0) // leaf page table entry allocated?
+      continue;
+    if((*pte & PTE_V) == 0)  // has physical page been allocated?
+      continue;
+    
+    uint64 pa = PTE2PA(*pte);
+    // filewrite 참고...
+    if(v->flags & MAP_SHARED){
+      uint off = v->offset + (a - v->addr);
+      begin_op();
+      ilock(v->f->ip);
+      // mmapfualt와 마찬가지... 현재 여긴 kernel 이다.
+      writei(v->f->ip, 0, pa, off, PGSIZE);
+      iunlock(v->f->ip);
+      end_op();
+    }
+
+    kfree((void *)pa);
+    *pte = 0;
+  }
+
+  // 2. adjust 
+  // 0~10 인데 0~7같은 경우는 7~10. 즉  앞 쪽도 조정해야함
+  if(addr == v->addr){
+    v->addr += len;
+    v->offset += len;
+  } 
+  v->length -= len;
+  // 줄였는데 0이 되어버리면 파일 닫기
+  if(v->length == 0){
+    fileclose(v->f);
+    v->used = 0;
+    v->f = 0;
+  }
+}
+
 uint64
 sys_mmap(void)
 {
-  return -1;
+  // char *mmap(int len, int prot, int flags, int fd, int offset);
+  int len, prot, flags, offset;
+  struct file *f;
+  struct proc *p = myproc();
+  struct vma *v;
+  // arg 받아오기...
+  argint(0, &len);
+  argint(1, &prot);
+  argint(2, &flags);
+  argint(4, &offset);
+  
+  if(argfd(3, 0, &f) < 0) return -1;
+
+  // len이 양수 && PGSIZE의 배수냐, flags 가 알맞는 단일 micro냐, offset 도 마찬가지
+  if(len <= 0 || ((len % PGSIZE) != 0)) return -1;
+  if(flags != MAP_SHARED && flags != MAP_PRIVATE) return -1;
+  if(offset < 0 || ((offset % PGSIZE) != 0)) return -1;
+
+  // VA slot 찾기... 플젝 2때처럼..
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(v->used) continue;
+    // 찾았음
+    break;
+  }
+  // 근데 끝까지 갔다면 남는 slot 없다는 말
+  if(v == &p->vmas[NVMA]) return -1;
+  
+  // addr space 내에서 남는 공간 찾기..
+  struct vma *finder;
+  uint64 base = TRAPFRAME;
+  // base update... 높은 곳에서 아래로 내려가자
+  for(finder = p->vmas; finder < &p->vmas[NVMA]; finder++){
+    if(finder->used && (finder->addr < base)) base = finder->addr;
+  }
+
+  // 빈 위치 찾음; -> len 길이만큼 할당... 근데 이제 PGSIZE를 기준으로
+  // vmfault 참고...
+  uint64 addr = PGROUNDDOWN(base - len);
+  if(addr < PGROUNDUP(p->sz)) return -1;
+
+  v->used = 1;
+  v->addr = addr;
+  v->length = len;
+  v->prot = prot;
+  v->flags = flags;
+  v->offset = offset;
+  v->f = filedup(f);
+  // filedup에 refcount 구현이 다 되어있다...
+  // 과제 명세 참고
+  return addr;
 }
 
 uint64
 sys_munmap(void)
 {
-  return -1;
+  // int munmap(void *addr, int len);
+  uint64 addr;
+  int len;
+  struct proc *p = myproc();
+  struct vma *v;
+  argaddr(0, &addr);
+  argint(1, &len);
+  
+  if(len <= 0 || ((len % PGSIZE) != 0)) return -1;
+
+  // 순회해서 v 찾아주기...
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(v->used && (addr >= v->addr) && (addr + len <= v->addr + v->length)) break;
+  }
+  // 끝에 도달한거면 해당하는게 없는거임...
+  if(v == &p->vmas[NVMA]) return -1;
+  // 0~10 인데, 4~6을 free 하는 경우는 없다고 함
+  if((addr != v->addr) && (addr + len != v->addr + v->length)) return -1;
+
+  // 1. WB, free, bit clear...
+
+  // uvmunmap 로직 참고
+  // 헬퍼펑션 호출
+  unmapvma(p,v,addr,len);
+  
+  return 0;
 }
 
+
+// vmfault 로직을 참고...
+// lazy... usertrap에서 이를 감지하고 mmapfault 호출
 int
 mmapfault(uint64 va)
 {
-  return -1;
+  // va == stval
+  struct file *f;
+  struct proc *p = myproc();
+  struct vma *v;
+  // 1. slot 들중 누가 va 포함중인지 찾기..
+  for(v = p->vmas; v < &p->vmas[NVMA]; v++){
+    if(v->used && (va >= v->addr && va < v->addr + v->length)) break;
+  }
+  // 끝에 도달한거면 해당하는게 없는거임...
+  if(v == &p->vmas[NVMA]) return -1;
+
+  // 2. vmfault 따라하기,,,
+  va = PGROUNDDOWN(va);
+  if(ismapped(p->pagetable, va)) {
+    return -1;
+  }
+  uint64 mem = (uint64) kalloc();
+  if(mem == 0) return -1;
+  memset((void *) mem, 0, PGSIZE);
+  
+  // 3. 명세에 있는대로, fileread 따라하기..
+  // 수업에서 inode만 읽는 경우만 생각하라고 했음
+  // 현재 va는 PGSIZE 단위로 끊겨있음... 또한 v->addr sys_mmap 에서 잘 해주었다면 역시 PGSIZE 단위.
+  // 파일을 읽을 때의 offset + (va - v->addr) 만큼을 새로 할당해주어야한다.
+  f = v->f;
+  uint off = v->offset + (va - v->addr);
+  ilock(f->ip);
+  readi(f->ip, 0, mem, off, PGSIZE);
+  // fileread의 경우, 유저프로그램 -> 즉 user addr space에서 읽고있는거라서 1
+  // 현재 mem이 있는 곳이 kernel 이니까... user_dst = 0;
+  iunlock(f->ip);
+
+  // 4. PTE 로 변환...
+  // 일단 default...
+  int perm = PTE_U;
+  // R 이면 R 켜주고, W면 W 켜주기.
+  // X 는 고려 X... zzzz
+  // 주석에도 나와있고, 애초에 memory mapped file인데 실행할 상황이 없는듯
+  if(v->prot & PROT_READ) perm |= PTE_R;
+  if(v->prot & PROT_WRITE) perm |= PTE_W;
+
+  // 역시 vmfault 따라하기...
+  if(mappages(p->pagetable, va, PGSIZE, mem, perm) != 0){
+    kfree((void *)mem);
+    return -1;
+  }
+  // 과제명세 변경... 0으로 return
+  return 0;
 }
