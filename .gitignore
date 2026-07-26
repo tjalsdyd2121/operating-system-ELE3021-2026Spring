@@ -1,0 +1,11 @@
+*.o
+*.d
+*.asm
+*.sym
+kernel/kernel
+user/_*
+user/*.o
+mkfs/mkfs
+fs.img
+xv6.img
+bootblock
